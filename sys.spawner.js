@@ -3,8 +3,9 @@
  * Responsibility: Audits live creep counts against config quotas and spawns full or fallback bodies in priority order.
  * How to use: Pass a Spawn object into run(spawn) each tick.
  */
-const config = require('config');
-const audio  = require('sys.audio');
+const config   = require('config');
+const sysEpoch = require('sys.epoch');
+const audio    = require('sys.audio');
 
 const PART_COST = {
     [WORK]: 100,
@@ -27,18 +28,44 @@ module.exports = {
 
         const creeps = Object.values(Game.creeps);
 
-        for (const spec of config.roles) {
+        const roleSpecs = sysEpoch.getRoles(spawn.room);
+        const policy = sysEpoch.getPolicy(spawn.room);
+
+        for (const spec of roleSpecs) {
+            if (spec.name === 'helper' && (!policy.allowHelper || Memory.helpAlly === false)) {
+                continue;
+            }
+
             const active = creeps.filter((c) => c.memory.role === spec.name);
-            if (active.length < spec.target) {
+            const retiring = active.filter((c) => c.ticksToLive && c.ticksToLive < c.body.length * 3);
+            const effective = active.length - retiring.length;
+            if (effective < spec.target) {
                 let chosenBody = spec.body;
 
-                // If 0 creeps of a critical role exist and room energy is below full cost, use the 250-energy fallback
-                if (active.length === 0 && spec.fallback && spawn.room.energyAvailable < bodyCost(spec.body)) {
+                // Use fallback if 0 creeps of this role exist OR room max capacity cannot afford the full body
+                const fullCost = bodyCost(spec.body);
+                if (spec.fallback && (spawn.room.energyCapacityAvailable < fullCost || (active.length === 0 && spawn.room.energyAvailable < fullCost))) {
                     chosenBody = spec.fallback;
                 }
 
-                const result = spawn.spawnCreep(chosenBody, `${spec.name}_${Game.time}`, {
-                    memory: { role: spec.name, working: false }
+                let spawnRole = spec.name;
+
+                // Total wipe recovery: if zero creeps exist anywhere and energy is < fallback cost, spawn 200-energy pioneer to refill spawn
+                if (creeps.length === 0 && config.bootstrapBody && spawn.room.energyAvailable < bodyCost(chosenBody)) {
+                    chosenBody = config.bootstrapBody;
+                    spawnRole = 'pioneer';
+                }
+
+                // Deadlock guard: never let an over-budget blueprint stall the entire queue
+                if (bodyCost(chosenBody) > spawn.room.energyCapacityAvailable) {
+                    if (Game.time % 20 === 0) {
+                        console.log(`[sys.spawner] Skipping ${spec.name}: cost ${bodyCost(chosenBody)} > capacity ${spawn.room.energyCapacityAvailable}`);
+                    }
+                    continue;
+                }
+
+                const result = spawn.spawnCreep(chosenBody, `${spawnRole}_${Game.time}`, {
+                    memory: { role: spawnRole, working: false }
                 });
 
                 if (result === OK) {

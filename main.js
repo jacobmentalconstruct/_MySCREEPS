@@ -9,6 +9,8 @@ const sysSpawner = require('sys.spawner');
 const sysTower   = require('sys.tower');
 const sysAudio   = require('sys.audio');
 const sysIntel   = require('sys.intel');
+const sysHud     = require('sys.hud');
+const sysRoads   = require('sys.roads');
 
 global.sfx = sysAudio.toggle;
 
@@ -41,6 +43,8 @@ module.exports.loop = function () {
         sysSpawner.run(primarySpawn);
         sysTower.run(primarySpawn.room);
         sysIntel.run(primarySpawn.room);
+        sysHud.run(primarySpawn.room);
+        sysRoads.run(primarySpawn.room);
     }
 
     for (const creep of Object.values(Game.creeps)) {
