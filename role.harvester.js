@@ -17,7 +17,7 @@ function getAssignedSource(creep) {
 
     sources.sort((a, b) => a.pos.y - b.pos.y);
 
-    const harvesters = Object.values(Game.creeps).filter((c) => c.memory.role === 'harvester' && c.id !== creep.id);
+    const harvesters = Object.values(Game.creeps).filter((c) => c.memory.role === 'pioneer' && c.id !== creep.id);
     const northCount = harvesters.filter((c) => c.memory.sourceId === sources[0].id).length;
 
     const chosen = (northCount < 1 || sources.length === 1) ? sources[0] : sources[1];

@@ -3,7 +3,7 @@
  * Responsibility: Centralizes working-state toggling, spawn-safe container withdrawals, and movement telemetry.
  * How to use: Call updateState(creep), acquireEnergy(creep), or moveTo(creep, target, opts) from role modules.
  */
-const audio = require('sys.audio');
+const sysEpoch = require('sys.epoch');
 
 module.exports = {
     updateState(creep) {
@@ -16,15 +16,10 @@ module.exports = {
     },
 
     moveTo(creep, target, opts) {
-        const result = creep.moveTo(target, opts);
-        if (result === OK) {
-            audio.queue('step');
-        }
-        return result;
+        return creep.moveTo(target, opts);
     },
 
     acquireEnergy(creep) {
-        // 1. Upgraders always check for a dedicated container near the Controller first
         if (creep.memory.role === 'upgrader' && creep.room.controller) {
             const ctrlBox = creep.room.controller.pos.findInRange(FIND_STRUCTURES, 3, {
                 filter: (s) => s.structureType === STRUCTURE_CONTAINER &&
@@ -38,11 +33,10 @@ module.exports = {
             }
         }
 
-        // Reserve source containers for haulers whenever Spawn/Extensions are hungry (unless container is >500)
+        const policy = sysEpoch.getPolicy(creep.room);
         const spawnHungry = creep.room.energyAvailable < creep.room.energyCapacityAvailable;
-        const minReserve = spawnHungry ? 500 : 50;
+        const minReserve = spawnHungry ? policy.minReserve : 50;
 
-        // 2. Pick up excess dropped energy
         const dropped = creep.pos.findClosestByPath(FIND_DROPPED_RESOURCES, {
             filter: (r) => r.resourceType === RESOURCE_ENERGY && r.amount >= minReserve
         });
@@ -53,7 +47,6 @@ module.exports = {
             return;
         }
 
-        // 3. Withdraw from stocked container above the spawn-protection threshold
         const container = creep.pos.findClosestByPath(FIND_STRUCTURES, {
             filter: (s) => s.structureType === STRUCTURE_CONTAINER &&
                            s.store[RESOURCE_ENERGY] >= minReserve
@@ -65,10 +58,9 @@ module.exports = {
             return;
         }
 
-        // 4. Fallback direct harvest if no miners or haulers are alive yet
-        const miners = Object.values(Game.creeps).filter((c) => c.memory.role === 'miner');
-        const haulers = Object.values(Game.creeps).filter((c) => c.memory.role === 'hauler' || c.memory.role === 'harvester');
-        if (miners.length === 0 || haulers.length === 0) {
+        const miners = Object.values(Game.creeps).filter((c) => c.memory.role === 'miner').length;
+        const haulers = Object.values(Game.creeps).filter((c) => c.memory.role === 'hauler').length;
+        if (creep.getActiveBodyparts(WORK) > 0 && (policy.allowDirectHarvest || miners === 0 || haulers === 0)) {
             const source = creep.pos.findClosestByPath(FIND_SOURCES_ACTIVE, { ignoreCreeps: true });
             if (source && creep.harvest(source) === ERR_NOT_IN_RANGE) {
                 this.moveTo(creep, source, { ignoreCreeps: true, visualizePathStyle: { stroke: '#ffaa00' } });

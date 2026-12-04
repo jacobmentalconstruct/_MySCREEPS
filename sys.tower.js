@@ -1,6 +1,6 @@
 /**
  * Module: sys.tower
- * Responsibility: Automates Tower defense against non-ally hostiles, heals damaged creeps, and repairs critical structures.
+ * Responsibility: Automates Tower defense, heals damaged creeps, repairs critical decay, and triggers Safe Mode against dangerous intruders.
  * How to use: Pass a Room object into run(room) each tick.
  */
 const config = require('config');
@@ -10,35 +10,71 @@ module.exports = {
     run(room) {
         if (!room) return;
 
-        const towers = room.find(FIND_MY_STRUCTURES, {
-            filter: (s) => s.structureType === STRUCTURE_TOWER
-        });
-        if (towers.length === 0) return;
-
         const hostiles = room.find(FIND_HOSTILE_CREEPS, {
             filter: (c) => !config.allies.includes(c.owner.username)
         });
 
+        const towers = room.find(FIND_MY_STRUCTURES, {
+            filter: (s) => s.structureType === STRUCTURE_TOWER
+        });
+
+        const dangerousHostiles = hostiles.filter((c) =>
+            c.body.some((p) =>
+                p.type === ATTACK ||
+                p.type === RANGED_ATTACK ||
+                p.type === WORK ||
+                p.type === CLAIM
+            )
+        );
+
+        if (dangerousHostiles.length > 0 && room.controller && room.controller.my) {
+            const CRITICAL_TYPES = [STRUCTURE_SPAWN, STRUCTURE_TOWER, STRUCTURE_EXTENSION];
+            const criticalDamaged = room.find(FIND_MY_STRUCTURES, {
+                filter: (s) => CRITICAL_TYPES.includes(s.structureType) && s.hits < s.hitsMax
+            }).length > 0;
+
+            const hasClaimThreat = dangerousHostiles.some(c =>
+                c.body.some(p => p.hits > 0 && p.type === CLAIM)
+            );
+
+            if ((towers.length === 0 || criticalDamaged || hasClaimThreat) &&
+                room.controller.safeModeAvailable > 0 &&
+                !room.controller.safeMode &&
+                !room.controller.safeModeCooldown &&
+                !room.controller.upgradeBlocked) {
+                if (room.controller.activateSafeMode() === OK) {
+                    audio.queue('alert');
+                }
+            }
+        }
+
+        if (towers.length === 0) return;
+
         for (const tower of towers) {
-            // 1. Engage non-ally hostiles
             if (hostiles.length > 0) {
-                const target = tower.pos.findClosestByRange(hostiles);
-                if (tower.attack(target) === OK) {
+                const sorted = hostiles.slice().sort((a, b) => {
+                    const aClaim = a.body.some(p => p.hits > 0 && p.type === CLAIM) ? 0 : 1;
+                    const bClaim = b.body.some(p => p.hits > 0 && p.type === CLAIM) ? 0 : 1;
+                    if (aClaim !== bClaim) return aClaim - bClaim;
+                    const aHeal = a.body.some(p => p.hits > 0 && p.type === HEAL) ? 0 : 1;
+                    const bHeal = b.body.some(p => p.hits > 0 && p.type === HEAL) ? 0 : 1;
+                    if (aHeal !== bHeal) return aHeal - bHeal;
+                    return tower.pos.getRangeTo(a) - tower.pos.getRangeTo(b);
+                });
+                if (tower.attack(sorted[0]) === OK) {
                     audio.queue('alert');
                 }
                 continue;
             }
 
-            // 2. Heal injured friendly creeps
-            const injured = tower.pos.findClosestByRange(FIND_MY_CREEPS, {
-                filter: (c) => c.hits < c.hitsMax
+            const injured = tower.pos.findClosestByRange(FIND_CREEPS, {
+                filter: (c) => (c.my || config.allies.includes(c.owner.username)) && c.hits < c.hitsMax
             });
             if (injured) {
                 tower.heal(injured);
                 continue;
             }
 
-            // 3. Emergency structure repair while keeping >500 reserve energy for defense
             if (tower.store[RESOURCE_ENERGY] > 500) {
                 const critical = tower.pos.findClosestByRange(FIND_STRUCTURES, {
                     filter: (s) => (s.structureType === STRUCTURE_ROAD ||

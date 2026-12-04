@@ -1,0 +1,236 @@
+/**
+ * Module: sys.epoch
+ * Responsibility: Append-only progression epoch registry (RCL 1-3+) with emergency overlays and per-epoch behavior policies.
+ * How to use: Call run(room) once per tick in main.js; read getRoles(room) in sys.spawner.js and getPolicy(room) in logistics/roles.
+ */
+const config = require('config');
+
+const DANGER_PARTS = [ATTACK, RANGED_ATTACK, WORK, CLAIM];
+
+// Append new progression milestones to the bottom of EPOCHS without altering earlier entries.
+const EPOCHS = [
+    {
+        id: 'E1_RCL2_BOOTSTRAP',
+        enterWhen: () => true,
+        policy: {
+            minReserve: 50,
+            allowDirectHarvest: true,
+            buildPriority: [STRUCTURE_EXTENSION, STRUCTURE_CONTAINER],
+            rampartTarget: 0,
+            allowHelper: true
+        },
+        roles: [
+            { name: 'miner',    target: 2, body: [WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
+            { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, MOVE, MOVE], fallback: [CARRY, CARRY, MOVE] },
+            { name: 'upgrader', target: 1, body: [WORK, WORK, CARRY, MOVE], fallback: [WORK, CARRY, MOVE] },
+            { name: 'builder',  target: 2, body: [WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE] },
+            { name: 'helper',   target: 1, body: [WORK, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
+            { name: 'repairer', target: 1, body: [WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE] }
+        ]
+    },
+    {
+        id: 'E2_RCL2_SCALED',
+        enterWhen: (room, ctx) => ctx.rcl >= 2 && ctx.cap >= 550,
+        policy: {
+            minReserve: 200,
+            allowDirectHarvest: false,
+            buildPriority: [STRUCTURE_EXTENSION, STRUCTURE_CONTAINER, STRUCTURE_RAMPART],
+            rampartTarget: 50000,
+            allowHelper: true
+        },
+        roles: [
+            { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
+            { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
+            { name: 'upgrader', target: 2, body: [WORK, WORK, WORK, CARRY, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
+            { name: 'builder',  target: 2, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'repairer', target: 1, body: [WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] }
+        ]
+    },
+    {
+        id: 'E3_RCL3_FORTIFY',
+        enterWhen: (room, ctx) => ctx.rcl >= 3,
+        policy: {
+            minReserve: 250,
+            allowDirectHarvest: false,
+            buildPriority: [STRUCTURE_TOWER, STRUCTURE_EXTENSION, STRUCTURE_CONTAINER, STRUCTURE_RAMPART],
+            rampartTarget: 150000,
+            allowHelper: true
+        },
+        roles: [
+            { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
+            { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'builder',  target: 2, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
+            { name: 'upgrader', target: 1, body: [WORK, WORK, WORK, CARRY, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
+            { name: 'repairer', target: 1, body: [WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] }
+        ]
+    },
+    {
+        id: 'E4_RCL3_ACTIVE',
+        enterWhen: (room, ctx) => ctx.rcl >= 3 && ctx.towers > 0,
+        policy: {
+            minReserve: 300,
+            allowDirectHarvest: false,
+            buildPriority: [STRUCTURE_TOWER, STRUCTURE_EXTENSION, STRUCTURE_RAMPART, STRUCTURE_CONTAINER],
+            rampartTarget: 300000,
+            allowHelper: true
+        },
+        roles: [
+            { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
+            { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
+            { name: 'upgrader', target: 2, body: [WORK, WORK, WORK, WORK, WORK, CARRY, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
+            { name: 'builder',  target: 1, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'repairer', target: 1, body: [WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] }
+        ]
+    }
+];
+
+const RECOVERY_OVERRIDE = {
+    id: 'O0_WIPE_RECOVERY',
+    policy: {
+        minReserve: 20,
+        allowDirectHarvest: true,
+        buildPriority: [STRUCTURE_EXTENSION, STRUCTURE_CONTAINER],
+        rampartTarget: 0,
+        allowHelper: false
+    },
+    roles: [
+        { name: 'miner',  target: 1, body: [WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
+        { name: 'hauler', target: 1, body: [CARRY, CARRY, CARRY, MOVE, MOVE], fallback: [CARRY, CARRY, MOVE] }
+    ]
+};
+
+let tickCache = {};
+let cacheTime = -1;
+
+function buildContext(room) {
+    const creeps = Object.values(Game.creeps);
+    const miners = creeps.filter((c) => c.memory.role === 'miner').length;
+    const haulers = creeps.filter((c) => c.memory.role === 'hauler').length;
+    const towers = room.find(FIND_MY_STRUCTURES, {
+        filter: (s) => s.structureType === STRUCTURE_TOWER
+    }).length;
+    const armedHostiles = room.find(FIND_HOSTILE_CREEPS, {
+        filter: (c) => !config.allies.includes(c.owner.username) &&
+                       c.body.some((p) => p.hits > 0 && DANGER_PARTS.includes(p.type))
+    }).length;
+
+    const ctrl = room.controller;
+    const downgradeCritical = Boolean(
+        ctrl &&
+        ctrl.my &&
+        !ctrl.upgradeBlocked &&
+        ctrl.ticksToDowngrade < 4000
+    );
+
+    return {
+        creeps: creeps.length,
+        miners,
+        haulers,
+        towers,
+        armedHostiles,
+        downgradeCritical,
+        rcl: ctrl ? ctrl.level : 1,
+        cap: room.energyCapacityAvailable
+    };
+    }
+
+function resolve(room) {
+    if (cacheTime !== Game.time) {
+        tickCache = {};
+        cacheTime = Game.time;
+    }
+    if (tickCache[room.name]) return tickCache[room.name];
+
+    const ctx = buildContext(room);
+    let base = EPOCHS[0];
+    for (let i = EPOCHS.length - 1; i >= 0; i--) {
+        if (EPOCHS[i].enterWhen(room, ctx)) {
+            base = EPOCHS[i];
+            break;
+        }
+    }
+
+    let active;
+    if (ctx.creeps === 0) {
+        active = {
+            id: RECOVERY_OVERRIDE.id,
+            baseId: base.id,
+            policy: RECOVERY_OVERRIDE.policy,
+            roles: RECOVERY_OVERRIDE.roles
+        };
+    } else if (ctx.miners === 0 || ctx.haulers === 0) {
+        const urgent = [];
+        if (ctx.miners === 0) {
+            urgent.push(base.roles.find(r => r.name === 'miner') || RECOVERY_OVERRIDE.roles[0]);
+        }
+        if (ctx.haulers === 0) {
+            urgent.push(base.roles.find(r => r.name === 'hauler') || RECOVERY_OVERRIDE.roles[1]);
+        }
+        active = {
+            id: base.id,
+            baseId: base.id,
+            policy: base.policy,
+            roles: urgent.concat(base.roles)
+        };
+    } else if (ctx.armedHostiles > 0) {
+        active = {
+            id: 'O1_SIEGE_ALERT',
+            baseId: base.id,
+            policy: Object.assign({}, base.policy, {
+                allowHelper: false,
+                rampartTarget: Math.max(base.policy.rampartTarget, 300000)
+            }),
+            roles: base.roles
+        };
+    } else {
+        active = {
+            id: base.id,
+            baseId: base.id,
+            policy: base.policy,
+            roles: base.roles
+        };
+    }
+
+    if (ctx.downgradeCritical && ctx.creeps > 0) {
+        const boosted = active.roles.map(r => {
+            if (r.name === 'upgrader') {
+                return Object.assign({}, r, { target: r.target + 1 });
+            }
+            return r;
+        });
+        const hasUpgrader = boosted.some(r => r.name === 'upgrader');
+        if (!hasUpgrader) {
+            boosted.unshift({ name: 'upgrader', target: 1, body: [WORK, CARRY, MOVE], fallback: [WORK, CARRY, MOVE] });
+        }
+        active = Object.assign({}, active, { roles: boosted });
+    }
+
+    tickCache[room.name] = active;
+    return active;
+}
+
+module.exports = {
+    run(room) {
+        if (!room) return null;
+        const state = resolve(room);
+        if (room.memory.epoch !== state.id) {
+            console.log(`[sys.epoch] ${room.name}: ${room.memory.epoch || 'INIT'} -> ${state.id} (tier: ${state.baseId})`);
+            room.memory.epoch = state.id;
+        }
+        room.memory.epochBase = state.baseId;
+        return state;
+    },
+
+    getRoles(room) {
+        if (!room) return EPOCHS[0].roles;
+        return resolve(room).roles;
+    },
+
+    getPolicy(room) {
+        if (!room) return EPOCHS[0].policy;
+        return resolve(room).policy;
+    }
+};

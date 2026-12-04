@@ -128,6 +128,7 @@ const SYNTH_BOOTSTRAP = `
 `.replace(/\r?\n/g, '');
 
 const tickCounts = new Map();
+let lastCfgJson = null;
 
 function isEnabled() {
     return Memory.audio !== false;
@@ -163,15 +164,23 @@ module.exports = {
         tickCounts.clear();
 
         if (typeof console.logUnsafe !== 'function') {
-            console.log('[sys.audio] logUnsafe unavailable.');
+            if (Game.time % 100 === 0) {
+                console.log('[sys.audio] logUnsafe unavailable.');
+            }
             return;
+        }
+
+        let cfgScript = '';
+        if (cfgPayload !== lastCfgJson) {
+            lastCfgJson = cfgPayload;
+            cfgScript = 'window.screepsSfx.configure(' + cfgPayload + ');';
         }
 
         console.logUnsafe(
             SYNTH_BOOTSTRAP +
-            '<script>if(window.screepsSfx){window.screepsSfx.configure(' +
-            cfgPayload +
-            ');window.screepsSfx.playBatch(' +
+            '<script>if(window.screepsSfx){' +
+            cfgScript +
+            'window.screepsSfx.playBatch(' +
             payload +
             ');}</script>'
         );
