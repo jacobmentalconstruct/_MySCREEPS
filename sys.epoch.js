@@ -23,8 +23,8 @@ const EPOCHS = [
             { name: 'miner',    target: 2, body: [WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
             { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, MOVE, MOVE], fallback: [CARRY, CARRY, MOVE] },
             { name: 'upgrader', target: 1, body: [WORK, WORK, CARRY, MOVE], fallback: [WORK, CARRY, MOVE] },
-            { name: 'builder',  target: 2, body: [WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE] },
             { name: 'helper',   target: 1, body: [WORK, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
+            { name: 'builder',  target: 2, body: [WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE] },
             { name: 'repairer', target: 1, body: [WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE] }
         ]
     },
