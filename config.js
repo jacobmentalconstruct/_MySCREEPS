@@ -6,8 +6,7 @@
 module.exports = {
     allyRoom: 'E58N9',
     bootstrapBody: [WORK, CARRY, MOVE],
-    allies: [
-        'Casualkilla420',
-        'Psyche'
-    ]
+    get allies() {
+        return Memory.allies || [];
+    }
 };

@@ -46,12 +46,15 @@ The bot progresses through ordered epochs based on RCL and energy capacity. Each
 
 ## Allies
 
-| Player | Room | Relationship |
-|---|---|---|
-| Casualkilla420 | E58N9 | Active ally, helper sent for life-support |
-| Psyche | Adjacent | Whitelisted, tower heals their creeps |
+Allies are stored in `Memory.allies` (not in code) to keep player names off GitHub. Set once in the Screeps console:
 
-**Helper pathing:** E59N9 has no direct west exit to E58N9. Helpers route ~5 rooms via the north highway.
+```
+Memory.allies = ['AllyName1', 'AllyName2']
+```
+
+The helper targets `config.allyRoom` (currently E58N9). Tower heals allied creeps automatically.
+
+**Helper pathing:** E59N9 has no direct west exit to the ally room. Helpers route ~5 rooms via the north highway.
 
 ## Defense
 
