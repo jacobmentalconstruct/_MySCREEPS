@@ -2,14 +2,13 @@
 
 **Kind:** Implementation
 **Lifecycle:** Active, pending authorization
-**Commissioned:** Pending approval
-**Relates to:** `tools/PLAY_MODEL.md` (layer architecture), `tools/AVATAR_AUDIT.md` (audit)
+**Relates to:** `tools/PLAY_MODEL.md` (layer architecture, authoritative on
+tranche order), `tools/AVATAR_AUDIT.md` (source audit)
 
 This plan covers the **strategic** model only: a persistent, queryable record of
 the world held outside the game. The **tactical** model — what an entity knows
-inside a tick — is a thin query layer over live `Game` state and is specified in
-`PLAY_MODEL.md`. The two are not the same artifact and must not be merged; see
-`AVATAR_AUDIT.md` section 1.1.
+inside a tick — is a thin query layer over live `Game` state, specified in
+`PLAY_MODEL.md`. The two are never merged; see `AVATAR_AUDIT.md` §1.1.
 
 ---
 
@@ -17,104 +16,94 @@ inside a tick — is a thin query layer over live `Game` state and is specified 
 
 ### Observe
 
-**What exists in the bot:**
+**In the bot:** `sys.intel.js` writes a per-tick snapshot to `Memory.intel` with
+a rolling 50-entry log. `sys.teamnet.js` exchanges encrypted partner reports over
+memory segment 91. `sys.epoch.js` holds progression policy and quotas.
+`sys.roads.js` does colony-local terrain improvement. `config.js` is the single
+source of truth for ally relationships.
 
-- `sys.intel.js` — per-tick snapshot to `Memory.intel`: RCL, energy, creep
-  counts by role, hostile usernames, threat flags, ally room creep/spawn/tower
-  counts, rolling 50-entry log at 10-tick intervals.
-- `sys.teamnet.js` — encrypted ally communication over public memory segment
-  91. Publishes a report every 25 ticks; reads partner reports every 5 ticks.
-- `sys.hud.js` — RoomVisual overlay reading `Memory.intel` and Team Net data.
-- `sys.epoch.js` — epoch progression E1–E4 governing creep ratios and policy.
-- `sys.roads.js` — colony-local terrain improvement.
-- `config.js` — `Memory.allies` as the single relationship source of truth.
+**In `tools/`:** `screeps_api.py` is a rate-limited REST client (X-Token from
+env, 500 ms pace, retry on 429). `screeps_entities.py` holds pure mapping
+functions. `screeps_capture.py` is the CLI. `capture.bat` is the entry point.
 
-**What exists in tools/:**
+**The former output format:** `neutral-snapshot-v1` targeting DataMapper
+(companies → assets → fields), designed for IT asset management APIs. Sectors as
+"companies" and rooms as "assets" was a forced fit. DataMapper is the wrong
+container for a game world.
 
-- `screeps_api.py` — rate-limited REST client. X-Token from env, 500ms pace,
-  retry on 429.
-- `screeps_entities.py` — pure mapping functions: room name to sector, terrain
-  analysis, ally name scrubbing.
-- `screeps_capture.py` — CLI wiring client + entities + output.
-- `capture.bat` / `capture_config.bat` — entry point.
-
-**What the T1 output format was:**
-
-`neutral-snapshot-v1` targeting DataMapper (companies → assets → fields),
-designed for IT asset management APIs. Sectors as "companies" and rooms as
-"assets" is a forced fit. DataMapper is the wrong container for a game world.
-
-**What does not exist:**
-
-- Any purpose-built schema for Screeps world state.
-- Any persistent record of the world outside `Memory`, which lives inside the
-  game process and is not inspectable externally.
-- Any record of static features — source, mineral and controller positions.
-- Any room adjacency or travel-cost information.
-- Any operator-authored annotation of the map.
-- Any model of enemy-held or neutral territory.
-- Any tool that can answer "what does the world look like?" from outside.
+**What does not exist:** any purpose-built schema; any persistent record outside
+`Memory`; any record of static features; any room adjacency or travel cost; any
+operator annotation; any model of neutral or enemy territory; any way to ask
+"what does the world look like?" from outside the game.
 
 ### Declare current state
 
-The bot runs and survives. It tracks its own room state per tick in Memory and
-communicates with allies over encrypted segments. That state is live but
-ephemeral — it exists only inside the game process.
+The bot runs and survives. Its state is live but ephemeral — it exists only
+inside the game process. There is no external model of the game, so an agent
+operating on this codebase must either read the game console or hold state in its
+own memory across conversations. Neither is reliable.
 
-There is no external model of the game. An agent, human or otherwise, operating
-on this codebase must either read the game console or hold the state in its own
-memory across conversations. Neither is reliable.
-
-The T1 tools exist and the REST client is proven. The output format was the
-wrong target. The client and mapping logic are salvageable.
+The REST client is proven. The output format was the wrong target. The client and
+the pure mapping helpers are salvageable; the record-building function that
+emitted DataMapper shapes is not, and is rewritten in T1-R.
 
 ---
 
 ## Phase 2 — Determine
 
+### Scope declaration
+
+**Single shard.** Room names are unique within a shard, not across shards, and
+this model keys rooms by name alone. Multi-shard support would require
+shard-qualified keys throughout. That change is cheap now and expensive later,
+but it is deliberately deferred because there is no multi-shard requirement and
+no data to migrate. Recorded as a known limitation rather than designed around.
+
+**Current state, not history.** The `captures` table is a run ledger: it records
+that a capture happened, when, and how many requests it cost. It does not make
+past world states reconstructable — observed rows are replaced, not versioned.
+An initial implementation may be honest about this; it may not imply otherwise.
+
 ### Expected outcome
 
-A standalone SQLite database (`screeps_world.db`) populated by running
-`tools\capture.bat`, holding a faithful strategic record of the world: the
-geography, features and ownership of rooms in a configurable radius; room
-adjacency; the market order book; the latest partner reports; and operator
-annotations that no capture overwrites.
+A standalone SQLite database (`screeps_world.db`) populated by `tools\capture.bat`
+holding: the geography, features and ownership of rooms in a configurable radius;
+room adjacency; the market order book; the latest partner reports; and operator
+annotations no capture overwrites.
 
-An agent can open that database and answer questions grounded in evidence:
+Questions it answers from evidence:
 
 - Which rooms near my colony have no owner?
 - Where are the sources in that room, and how many harvest tiles does each have?
 - What rooms connect to this one, and how far is the objective?
 - Can a squad reach that room and return inside a creep's lifespan?
 - Is any partner currently under attack?
-- What is energy selling for on this shard?
+- What is energy selling for?
 - What did I conclude about this room last time I looked?
 
-Prior captures are preserved as history. The DataMapper dependency is removed
-from the pipeline. `.mapper` remains installed as a code-context tool and is
-untouched.
+The DataMapper dependency is removed. `.mapper` remains installed as a
+code-context tool and is untouched.
 
 ### Content kinds
 
-Content splits three ways, and the split determines write behaviour. This is the
-organizing principle of the schema.
+Write behaviour follows from the nature of the content, not from which machinery
+produced it. The fourth kind, **rules**, lives in source and never reaches this
+database — see `PLAY_MODEL.md` §8.
 
 | Kind | Write behaviour | Tables |
 |---|---|---|
-| **Observed** | Replaced by the next capture | `rooms` (ownership, RCL), `market_orders`, `teamnet` |
-| **Structural** | Permanent once learned; never invalidated by a later capture | `room_exits`, `features`, terrain columns |
+| **Observed** | Replaced by the next capture | `rooms` ownership columns, `market_orders`, `teamnet` |
+| **Structural** | Inserted once; only `last_seen` refreshed | `room_exits`, `features`, `rooms` terrain columns |
 | **Authored** | Never written by a capture at all | `marks`, `mission_journal` |
 
-Two consequences worth stating plainly:
+Two consequences:
 
-**Static features belong here; mobile entities do not.** Creep positions
-captured over REST are stale before they land, so entities are excluded. But
-sources, minerals and controllers never move — they are permanent facts about a
-room, and they are exactly the content the mission layer needs for "find nodes,
-mark locations."
+**Static features belong here; mobile entities do not.** REST-captured creep
+positions are stale on arrival. Sources, minerals and controllers never move.
 
-**A capture must never clobber authored content.** Marks and journal entries are
-beliefs and history, not observations. The writer touches neither.
+**Deposits and power banks are excluded.** Both decay and disappear, so they
+cannot inherit structural permanence — and giving them a transient table would be
+machinery for data nothing currently captures.
 
 ### Stop conditions
 
@@ -122,22 +111,21 @@ beliefs and history, not observations. The writer touches neither.
 |---|---|---|
 | S1 | `screeps_world.db` is created by `tools\capture.bat` | File exists, non-zero size |
 | S2 | `rooms` holds the center room with correct fields | Query returns row with owner, rcl, terrain counts |
-| S3 | `sectors` holds the sector enclosing the center room | Query returns sector record |
-| S4 | `captures` records the run with timestamp and request count | Query returns metadata row |
-| S5 | `market_orders` holds at least one order | Query returns at least one row |
-| S6 | `teamnet` holds at least one partner report | Query returns at least one row (requires live Team Net) |
-| S7 | No ally player names appear anywhere in the database | Query across all text columns returns nothing |
-| S8 | Re-running appends a capture row; observed data is replaced | Two runs, two capture rows, latest room data current |
-| S9 | `screeps_query.py --summary` prints a world summary | Command exits 0 with output |
-| S10 | `features` holds every source in the center room with harvest-tile counts | Query returns one row per source, `open_tiles` > 0 |
-| S11 | `room_exits` holds adjacency for the center room | Query returns one row per available exit direction |
-| S12 | A mark survives a capture unchanged | Insert mark, run capture, mark still present and unmodified |
+| S3 | `captures` records the run with timestamp and request count | Query returns metadata row |
+| S4 | `market_orders` holds at least one order | Query returns at least one row |
+| S5 | `teamnet` holds at least one partner report | Query returns at least one row |
+| S6 | No ally player names appear anywhere in the database | Query across all text columns returns nothing |
+| S7 | Re-running appends a capture row; observed data is replaced | Two runs, two capture rows, latest room data current |
+| S8 | `features` holds every source in the center room with harvest-tile counts | One row per source, `open_tiles` > 0 |
+| S9 | `room_exits` holds adjacency for the center room | One row per available exit direction |
+| S10 | A mark survives a capture unchanged | Insert mark, run capture, mark present and unmodified |
+| S11 | `screeps_query.py --summary` prints a world summary | Command exits 0 with output |
 
-S6 is conditional on Team Net being active. If no partner report is available the
+S5 is conditional on Team Net being active. If no partner report is available the
 table stays empty, and that is recorded honestly rather than faked.
 
-S12 is the stop condition that protects authored content. It is the one most
-likely to regress silently during later work.
+S10 protects authored content and is the condition most likely to regress
+silently during later work.
 
 ### Schema
 
@@ -153,24 +141,14 @@ CREATE TABLE captures (
     notes         TEXT
 );
 
-CREATE TABLE sectors (
-    sector_id  TEXT PRIMARY KEY,          -- e.g. "W2S2"
-    shard      TEXT NOT NULL,
-    ew         TEXT NOT NULL,
-    ns         TEXT NOT NULL,
-    sector_x   INTEGER NOT NULL,
-    sector_y   INTEGER NOT NULL,
-    capture_id INTEGER REFERENCES captures(capture_id)
-);
-
--- OBSERVED + STRUCTURAL. Terrain columns are structural; ownership is observed.
+-- OBSERVED (ownership) + STRUCTURAL (terrain). sector_id is derived from
+-- room_name arithmetically; stored denormalized so GROUP BY sector works in SQL.
 CREATE TABLE rooms (
-    room_name      TEXT PRIMARY KEY,      -- e.g. "W23S24"
-    sector_id      TEXT NOT NULL REFERENCES sectors(sector_id),
+    room_name      TEXT PRIMARY KEY,      -- e.g. "W23S24"; single-shard scope
+    sector_id      TEXT NOT NULL,         -- e.g. "W2S2"
     shard          TEXT NOT NULL,
     owner          TEXT NOT NULL DEFAULT '',
     rcl            INTEGER NOT NULL DEFAULT 0,
-    level          INTEGER NOT NULL DEFAULT 0,
     terrain_walls  INTEGER NOT NULL DEFAULT 0,
     terrain_swamps INTEGER NOT NULL DEFAULT 0,
     terrain_plains INTEGER NOT NULL DEFAULT 0,
@@ -185,7 +163,7 @@ CREATE TABLE rooms (
 CREATE TABLE features (
     feature_id   TEXT PRIMARY KEY,        -- Screeps object id, else room:type:x:y
     room_name    TEXT NOT NULL REFERENCES rooms(room_name),
-    feature_type TEXT NOT NULL,           -- source | mineral | controller | deposit | power_bank
+    feature_type TEXT NOT NULL,           -- source | mineral | controller
     x            INTEGER NOT NULL,
     y            INTEGER NOT NULL,
     mineral_type TEXT NOT NULL DEFAULT '',
@@ -197,7 +175,7 @@ CREATE TABLE features (
 -- STRUCTURAL. Room adjacency, for route planning.
 CREATE TABLE room_exits (
     room_name     TEXT NOT NULL REFERENCES rooms(room_name),
-    direction     INTEGER NOT NULL,       -- FIND_EXIT_TOP 1, RIGHT 3, BOTTOM 5, LEFT 7
+    direction     INTEGER NOT NULL,       -- TOP 1, RIGHT 3, BOTTOM 5, LEFT 7
     neighbor_room TEXT NOT NULL,
     PRIMARY KEY (room_name, direction)
 );
@@ -233,19 +211,19 @@ CREATE TABLE teamnet (
     captured_at   TEXT NOT NULL
 );
 
--- AUTHORED. A capture never reads, writes or deletes this table.
+-- AUTHORED. The capture writer has no write path to this table.
 CREATE TABLE marks (
     mark_id    INTEGER PRIMARY KEY AUTOINCREMENT,
     room_name  TEXT NOT NULL,
     x          INTEGER,                   -- NULL for a room-level mark
     y          INTEGER,
-    label      TEXT NOT NULL,             -- e.g. 'expansion-target', 'avoid', 'mined-out'
+    label      TEXT NOT NULL,             -- 'expansion-target', 'avoid', 'mined-out'
     note       TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     author     TEXT NOT NULL DEFAULT 'operator'
 );
 
--- AUTHORED. Mission history, written by the control surface, not by captures.
+-- AUTHORED. Written by the control surface, not by captures.
 CREATE TABLE mission_journal (
     entry_id     INTEGER PRIMARY KEY AUTOINCREMENT,
     mission_id   TEXT NOT NULL,
@@ -258,99 +236,68 @@ CREATE TABLE mission_journal (
 );
 ```
 
-### Write behaviour
+**No `sectors` table.** A sector id is a pure arithmetic function of a room name,
+already implemented in `screeps_entities.py`. Giving derived values their own
+table and foreign key was a leftover from the DataMapper shape, where sectors had
+to be "companies". The column on `rooms` is kept so `GROUP BY sector_id` works
+without a Python-side helper in SQL; the table buys nothing.
 
-- **Observed tables** — `rooms` ownership columns, `market_orders`, `teamnet`:
-  upserted on each capture; stale rows for the captured scope are replaced.
-- **Structural tables** — `features`, `room_exits`, and the terrain columns of
-  `rooms`: inserted once, then only `last_seen` is refreshed. A room that drops
-  out of capture scope keeps its structural data and moves to
-  `observed = 'remembered'`.
-- **Authored tables** — `marks`, `mission_journal`: the capture writer has no
-  write path to these at all. Enforced by the writer's table allowlist, not by
-  convention.
-- **`captures`** grows forever. It is the history ledger.
+**Enforcement:** the writer carries an explicit table allowlist. `marks` and
+`mission_journal` are absent from it, so a capture cannot touch authored content
+by accident. This is a code property, not a convention.
 
-`open_tiles` for a feature is the count of adjacent non-wall tiles — the room's
-real harvest capacity at that source. `sys.epoch.js:119-134` already computes
-exactly this for miner quotas; the logic ports directly.
+`open_tiles` is the count of adjacent non-wall tiles — the room's real harvest
+capacity at that source. `sys.epoch.js:119-134` already computes exactly this for
+miner quotas; the logic ports directly.
 
 ### Constraints and out-of-scope
 
-**In scope:**
-- `tools/screeps_db.py` — schema DDL and kind-aware upsert logic
-- `screeps_capture.py` repointed from JSON to SQLite
-- `screeps_query.py` with the commands listed in T5
-- DataMapper import removed from the capture pipeline
-- T1 JSON/metadata sidecar output removed
+**In scope:** `tools/screeps_db.py` with schema DDL and kind-aware upserts;
+`screeps_capture.py` repointed from JSON to SQLite; `screeps_query.py`; the
+DataMapper import removed; the JSON/metadata sidecar output removed; the
+DataMapper-shaped record builder in `screeps_entities.py` replaced.
 
-**Out of scope:**
-- `.mapper` source or any file beneath it — untouched
-- Mobile entity capture (creeps, hostiles) — tactical, not strategic
-- Terrain visualization or any map UI
-- Historical diffing between captures
-- Automated scheduling
-- Structure-level inventory beyond features
-- Room sign reading (hard rule: never overwrite room signs; reading deferred)
+**Out of scope:** `.mapper` and anything beneath it; mobile entity capture;
+terrain visualization or any map UI; historical diffing; automated scheduling;
+structure inventory beyond features; deposits and power banks; multi-shard keys;
+room sign reading (hard rule: never overwrite room signs; reading deferred).
 
 ---
 
 ## Tranches
 
-Ordering within the wider programme is defined in `PLAY_MODEL.md` section 9.
-Tranche A (the task-layer primitive) is recommended ahead of T1-R.
+Ordering within the wider programme is set by `PLAY_MODEL.md` §9, which places
+tranche A ahead of T1-R.
 
-### T1-R — SQLite writer + schema
+**T1-R — SQLite writer + schema.** Create `tools/screeps_db.py` with the full
+schema and kind-aware upserts, including the table allowlist. Repoint
+`screeps_capture.py`. Replace the DataMapper record builder. Single-room capture
+writes and validates on read. *Stop conditions: S1, S2, S3, S10.*
 
-Create `tools/screeps_db.py` with the full schema and kind-aware upserts.
-Repoint `screeps_capture.py`. Remove DataMapper imports. Single-room capture
-writes and validates on read. The writer's table allowlist excludes `marks` and
-`mission_journal` from the outset.
+**T2 — Topology, features and exits.** Add `--radius N`. Populate `features` and
+`room_exits` from terrain and map-stats data already being fetched. `map-stats`
+in groups of 20 per POST. *Stop conditions: S1–S3 with radius > 0, plus S8, S9.*
 
-**Stop conditions:** S1, S2, S3, S4, S12.
+**T3 — Market capture.** Discover active resource types via the orders index,
+then fetch orders per resource. *Stop conditions: S4.*
 
-### T2 — Topology, features and exits
+**T4 — Team Net capture.** Read segment 91 per ally by index. Decrypt via a
+Python port of the ChaCha20 + HMAC logic in `sys.teamnet.js`, or a Node
+subprocess calling the existing module. **Partner index only; usernames never
+enter the database.** *Stop conditions: S5, S6.*
 
-Add `--radius N`. Sweep rooms in radius around the center. Populate `features`
-and `room_exits` from terrain and map-stats data already being fetched. Respect
-rate limits: `map-stats` in groups of 20 per POST.
+**T5 — Query tool + documentation.** `screeps_query.py` with `--summary`,
+`--room`, `--unowned --near R --radius N`, `--route FROM TO`, `--market R`,
+`--allies`, `--marks`. Archive `tools/T1_PLAN.md`. Write `tools/WORLD_MODEL.md`
+as the reference for the finished model. *Stop conditions: S11, all prior
+conditions still met.*
 
-**Stop conditions:** S1–S4 with radius > 0, plus S10, S11. Capture completes
-within rate budget.
+### Parked for later
 
-### T3 — Market capture
-
-`GET /api/game/market/orders-index` to discover active resource types, then
-`/orders?resourceType=X` per resource. Upsert `market_orders`.
-
-**Stop conditions:** S1–S5.
-
-### T4 — Team Net capture
-
-Read segment 91 per ally by index. Decrypt via a Python port of the
-ChaCha20 + HMAC logic in `sys.teamnet.js`, or a Node subprocess calling the
-existing module. Upsert `teamnet` with partner index only.
-
-**Privacy constraint, non-negotiable:** partner index only. Actual usernames
-never enter the database.
-
-**Stop conditions:** S1–S7.
-
-### T5 — Query tool + documentation
-
-`tools/screeps_query.py`:
-- `--summary` — world at a glance
-- `--room ROOM` — full record including features and exits
-- `--unowned --near ROOM --radius N` — candidate rooms
-- `--route FROM TO` — path over `room_exits` with distance
-- `--market RESOURCE` — current spread
-- `--allies` — partner report summary
-- `--marks` — authored annotations
-
-Archive `tools/T1_PLAN.md`. Write `tools/WORLD_MODEL.md` as the single reference
-for the finished model.
-
-**Stop conditions:** S9, with all prior conditions still met.
+Verify the acquisition mechanism for exact feature coordinates — `map-stats` may
+not supply them, in which case T2 needs a per-room source enumeration path.
+Determine behaviour under loss of visibility. Confirm endpoint-specific request
+budgets against observed limits rather than documentation.
 
 ---
 

@@ -1,8 +1,9 @@
 # Play Model — Layers, Missions, and the Control Surface
 
 **Kind:** Architecture reference
-**Lifecycle:** Active, pending authorization
-**Relates to:** `tools/AVATAR_AUDIT.md` (Experiment A), `tools/WORLD_MODEL_PLAN.md` (strategic model)
+**Lifecycle:** Active
+**Relates to:** `tools/TRANCHE_A.md` (first commission), `tools/WORLD_MODEL_PLAN.md`
+(strategic model), `tools/AVATAR_AUDIT.md` (source audit)
 
 This document answers one question: at what altitude does a player act on this
 world, and what does that demand of everything underneath.
@@ -24,6 +25,10 @@ JavaScript and direct account access.
 Three independent constraints, one conclusion: **play happens at mission
 altitude**, where decisions are minutes apart.
 
+This does not make individual control illegitimate. An operator naming a
+destination for one entity is playing at *task* altitude, which is a real and
+supported mode. What is excluded is re-specifying physical actions tick by tick.
+
 ---
 
 ## 2. The layer stack
@@ -31,7 +36,7 @@ altitude**, where decisions are minutes apart.
 | Layer | Scope | Vocabulary | Driven by |
 |---|---|---|---|
 | 0 — Action | 1 tick, 1 creep | `move`, `harvest`, `transfer`, `build` | Task layer only |
-| 1 — Task | many ticks, 1 creep, terminates | `goto`, `mine`, `fill`, `scout`, `build` | Mission layer |
+| 1 — Task | many ticks, 1 creep, terminates | `goto`, `mine`, `fill`, `scout`, `build` | Operator or mission layer |
 | 2 — Mission | many ticks, many creeps, has lifecycle | `survey`, `expedition`, `claim`, `improve`, `connect`, `trade`, `raid` | Operator or advisor |
 | 3 — Doctrine | indefinite, colony-wide | standing quotas and policy | `sys.epoch` (exists) |
 
@@ -42,8 +47,16 @@ undifferentiated blob of tick logic.
 
 **Second rule: doctrine outranks missions.** If the colony is in wipe recovery
 or under siege, missions suspend. Colony survival is never traded for a mission
-objective. This is enforced at mission admission, not left to operator
-discretion.
+objective, and this is enforced at mission admission rather than left to
+operator discretion.
+
+> **Caveat on reading doctrine.** `room.memory.epoch` is not a complete
+> representation of threat state. The branch chain at `sys.epoch.js:205-219`
+> places economic recovery ahead of siege alert, so a room with zero haulers and
+> armed hostiles present reports the economic epoch and never reports siege.
+> Mission admission must consume explicit conditions — hostiles present, workforce
+> intact, energy floor — not an epoch identifier. Noted here; not fixed until the
+> mission layer exists.
 
 ---
 
@@ -53,44 +66,115 @@ The task layer carries the entire honesty burden of the system. Everything above
 it inherits whatever truthfulness it establishes, and nothing above it can
 recover truthfulness it fails to establish.
 
-### Task states
+### 3.1 The distinction that matters
 
-```
-pending -> active -> complete | blocked | failed | invalid
-```
+Four concepts, routinely conflated, kept separate here:
 
-### The three questions, asked every tick
-
-Every task answers all three from *observed* state, never from assumption:
-
-1. **Am I complete?** A completion predicate evaluated against the world.
-2. **Am I blocked?** A progress measure that has not improved in N ticks.
-3. **Am I still valid?** Preconditions still hold — target exists, body still
-   has the required part, room still reachable.
-
-### The rule that makes it honest
-
-An engine return of `OK` advances a task to `active`. It never advances a task
-to `complete`. `creep.move()` returns `OK` and the engine then resolves movement
-at tick end, where fatigue, swamp cost, or another creep occupying the tile
-silently consume it.
-
-Completion requires an observed change in the world.
-
-### Progress measures
-
-Blocked detection needs a cheap observable per task type:
-
-| Task | Progress measure |
+| Concept | Meaning |
 |---|---|
-| `goto` | range to target decreasing |
-| `mine` | own store increasing |
-| `fill` | target store increasing |
-| `build` | construction site progress increasing |
-| `scout` | room visibility acquired |
+| **Submission** | An operation was requested. |
+| **Acceptance** | The engine returned a success code. |
+| **Progress** | Observation establishes relevant change. |
+| **Completion** | Observation establishes the requested condition holds. |
 
-If the measure has not improved within the task's patience window, the task
-reports `blocked` with the measure's last value. It does not retry silently.
+Acceptance does not establish progress. Progress does not establish completion.
+
+`creep.move()` returns `OK` and the engine *then* resolves movement at tick end,
+where fatigue, swamp cost, or another creep occupying the tile silently consume
+it. An engine return of `OK` advances a task to `active`. It never completes one.
+
+**Completion requires an observed predicate, not an observed change.** A creep
+already standing on its requested destination has completed its movement task
+without moving. Demanding a transformation would be its own form of dishonesty.
+
+### 3.2 Task states
+
+Three states. A `reason` field carries the detail.
+
+```
+active -> complete | failed
+```
+
+| State | Meaning |
+|---|---|
+| `active` | Submitted and still being pursued. |
+| `complete` | The objective predicate was observed to hold. |
+| `failed` | Terminal without achieving the objective. `reason` says why. |
+
+Reasons for `failed`: `blocked`, `deadline`, `no-path`, `body-lost`,
+`capability`, `invalid-target`, `cancelled`.
+
+Two deliberate collapses, both free:
+
+- **`blocked` is a reason, not a state.** A task that is not progressing is still
+  `active`; it becomes `failed`/`blocked` only when its patience window expires.
+  This removes a state without losing the distinction, because an active task
+  that is stalling exposes a stall marker and the tick it began.
+- **Cancellation is recorded as `failed`/`cancelled`, not as completion.** The
+  objective was not achieved, and calling that complete is precisely the
+  dishonesty this design exists to prevent.
+
+### 3.3 Detecting a stall
+
+One rule, no per-task table: **has the creep's position changed within the last
+N ticks?**
+
+Earlier drafts proposed "range to target decreasing" as the progress measure.
+That is wrong — a legitimate detour around an obstacle temporarily increases
+range to the target while making genuine progress. Actual displacement does not
+have that failure mode.
+
+The outer bound is an absolute tick deadline on the task. Two numbers,
+`patience` and `deadline`, replace a registry of per-task progress measures.
+
+One known limit: a creep waiting out fatigue is also not displacing. A body with
+no fatigue cannot hit that case, so displacement-stall is unambiguous there. For
+loaded bodies, `ERR_TIRED` must be excluded from stall accounting — deferred to
+the first mission that carries one.
+
+### 3.4 Cancellation semantics
+
+`stop` is **not a task.** It is an operation on the active task: it clears the
+task so the executor stops submitting intents for it.
+
+It cannot reverse a movement already accepted for resolution this tick.
+Cancellation therefore guarantees that subsequent execution ceases — not that an
+already-submitted action is undone.
+
+### 3.5 Capabilities are read, not stored
+
+Screeps already holds the authoritative capability declaration in `creep.body`,
+and `getActiveBodyparts(type)` counts only undamaged parts. Copying that into
+Memory or a database would go stale the moment a creep takes damage.
+
+What is worth declaring is the inverse — a static map of task to required parts:
+
+```js
+const TASK_REQUIRES = { goto: [MOVE] /* mine: [WORK, MOVE], ... */ };
+
+const can = (creep, task) =>
+    TASK_REQUIRES[task].every(p => creep.getActiveBodyparts(p) > 0);
+```
+
+Three properties follow, and the third is why computing beats storing:
+
+1. **Validation at admission** — reject a task the body cannot perform, with a
+   reason, rather than discovering it mid-execution.
+2. **Introspection** — the set of currently available tasks is
+   `Object.keys(TASK_REQUIRES).filter(t => can(creep, t))`. That is the bounded
+   action space a model would select from, derived rather than declared.
+3. **Damage awareness for free** — a creep that loses its `WORK` parts
+   automatically loses `mine` from its available set. No invalidation logic, and
+   no way for the record to be wrong.
+
+The codebase already does this ad hoc at `lib.logistics.js:63` and
+`sys.epoch.js:154`. This formalizes an existing habit rather than adding
+machinery.
+
+Keep *requirements* ("what parts does this task need") separate from *recipes*
+("what body should I spawn for this role"). Recipes already live in
+`sys.epoch.js`; part costs live in `sys.spawner.js:10`. Merging them would tangle
+doctrine with task validation.
 
 ---
 
@@ -99,21 +183,12 @@ reports `blocked` with the measure's last value. It does not retry silently.
 A mission is a bounded undertaking by a group, with a composition requirement, an
 objective, termination conditions, and a journal.
 
-### Mission lifecycle
-
 ```
 declared -> forming -> moving -> operating -> returning -> complete | aborted | failed
 ```
 
-- **declared** — order received, not yet validated
-- **forming** — composition being spawned or assigned from existing creeps
-- **moving** — squad traveling to the objective
-- **operating** — performing work at the objective
-- **returning** — traveling home, where the mission has a return condition
-- **complete / aborted / failed** — terminal; journal written
-
-State transitions are owned by in-game code. No external writer ever sets
-mission state; external writers submit intent only (see section 6).
+State transitions are owned by in-game code. External writers submit intent only
+(section 6).
 
 ### Mission record
 
@@ -123,83 +198,52 @@ type          survey | expedition | claim | improve | connect | trade | raid
 objective     room, optionally position or target id
 composition   required recipes and counts
 members       creep names currently committed
-terminate     conditions: objective met | full | tick budget | threat | recalled
+terminate     objective met | full | tick budget | threat | recalled
 budget        tick ceiling and energy ceiling
 journal       ordered outcome entries
 ```
 
-### Termination must be explicit
-
-Every mission declares how it ends before it starts. A mission with no tick
-budget is a leak: creeps committed to it are permanently unavailable to the
-colony. The budget also encodes the real constraint on remote work — a creep
-lives about 1500 ticks, and travel consumes it in both directions.
+**Termination must be explicit.** A mission with no tick budget is a leak:
+creeps committed to it are permanently unavailable to the colony. The budget also
+encodes the real constraint on remote work — a creep lives about 1500 ticks, and
+travel consumes it in both directions.
 
 ---
 
 ## 5. The mission vocabulary, develop-first
 
 Ordered by build sequence. The ordering is methodological, not thematic:
-non-combat missions can prove the honest-reporting machinery without an
-adversary actively invalidating the world model.
+non-combat missions prove the honest-reporting machinery without an adversary
+actively invalidating the world model.
 
-### M1 — SURVEY
+**M1 — SURVEY.** Enter target rooms; record features, terrain, exits, ownership;
+return. Composition: one `[MOVE]` scout, 50 energy. A MOVE-only body generates no
+fatigue weight at all, swamp included, so a second MOVE part buys 100 hits and
+redundancy — not swamp tolerance. Terminate on rooms visited or tick budget.
 
-Enter target rooms. Record features, terrain, exits, ownership. Return.
+**This is the correct first mission.** Its entire product is world-model content,
+so it proves the mission layer and the world model against each other in one
+tranche; it commits the cheapest possible body; and nothing in the colony depends
+on its success.
 
-Composition: one scout body (`[MOVE]`, 50 energy, or `[MOVE, MOVE]` for swamp
-tolerance). Terminate on rooms visited or tick budget.
+**M2 — EXPEDITION.** Travel to a remote source, mine, return when full. One
+miner, one or more couriers. The first mission whose termination depends on
+*aggregate* squad state, which is precisely why it cannot live at the task layer.
 
-**This is the correct first mission**, and it supersedes the earlier
-recommendation of EXPEDITION. Reasons:
+**M3 — CLAIM.** Reserve or claim a controller in a surveyed room. One `CLAIM`
+part costs 600 energy; plan for it.
 
-- Its entire product is world-model content, so it proves the mission layer and
-  the world model against each other in one tranche.
-- It commits the cheapest possible body, so failure costs 50 energy.
-- It carries no economic risk: nothing in the colony depends on its success.
-- It has no combat surface.
+**M4 — IMPROVE.** Build infrastructure at a chosen location. `sys.roads` already
+performs a colony-local version.
 
-### M2 — EXPEDITION
+**M5 — CONNECT.** A standing hauler route between two points. Does not terminate
+on its own; carries a recall condition instead.
 
-Travel to a remote source, mine, return when full.
+**M6 — TRADE.** Market orders. Requires a terminal (RCL 6), so genuinely future.
 
-Composition: one miner, one or more couriers. Terminate on aggregate store full,
-tick budget, or threat observed. This is the Dune II harvester loop, and the
-first mission whose termination condition requires *aggregate* squad state —
-which is precisely why it cannot be expressed at the task layer.
-
-### M3 — CLAIM
-
-Reserve or claim a controller in a surveyed room.
-
-Composition: one claimer (`CLAIM` part, 600 energy — expensive, plan for it).
-Terminate on controller state changed or budget exhausted.
-
-### M4 — IMPROVE
-
-Build infrastructure at a location: roads, container, rampart.
-
-Composition: builders plus energy supply. `sys.roads` already performs a
-colony-local version of this; the mission generalizes it to a chosen location.
-
-### M5 — CONNECT
-
-Establish a standing hauler route between two points.
-
-Unlike M1–M4 this does not terminate on its own — it is a standing order with a
-recall condition. Civilization's caravan route, and the conveyor-belt-of-haulers
-pattern.
-
-### M6 — TRADE
-
-Place or fulfil market orders. Requires a terminal (RCL 6), so genuinely future
-work. Listed for vocabulary completeness.
-
-### M7 — RAID
-
-Deferred until every layer above is proven. An adversary invalidates the world
-model deliberately and continuously, which is a different and harder class of
-problem than stale data.
+**M7 — RAID.** Deferred until every layer above is proven. An adversary
+invalidates the world model deliberately and continuously, which is a harder
+class of problem than stale data.
 
 ---
 
@@ -207,8 +251,6 @@ problem than stale data.
 
 An advisor outside the game reads state and submits intent. It does not drive
 creeps and it does not evaluate code.
-
-### Channels
 
 | Direction | Endpoint | Path | Purpose |
 |---|---|---|---|
@@ -220,115 +262,97 @@ creeps and it does not evaluate code.
 JavaScript in the game context — an unbounded blast radius on a live account.
 Writing a structured order to a known Memory path keeps the instruction
 vocabulary as the actual interface, which makes every order issued auditable
-after the fact.
+after the fact. The native in-game console remains fine for manual operation;
+that is not the same as exposing remote code execution.
 
 ### Validation rules, enforced in-game
 
-1. Every order is validated against the vocabulary. Unknown type, malformed
+1. Every order validated against the vocabulary. Unknown type, malformed
    objective, or unsatisfiable composition is **rejected and journaled** — never
    silently dropped.
-2. Orders carry a schema version. A stale writer cannot corrupt current state.
-3. External writers append intent only. In-game code owns all state transitions.
-4. Admission caps: maximum concurrent missions, maximum creeps committed across
-   all missions, and an energy floor below which no mission forms.
-5. Doctrine override: wipe recovery or siege suspends mission admission
-   entirely.
+2. Orders carry a schema version, so a stale writer cannot corrupt current state.
+3. External writers append intent only; in-game code owns all state transitions.
+4. Admission caps: concurrent missions, total creeps committed, and an energy
+   floor below which no mission forms.
+5. Explicit conditions gate admission, not an epoch identifier (see §2 caveat).
 
-Rejection being visible in the journal is the point. A bad order must be
-diagnosable, not mysterious.
+### Open when C1 is commissioned
 
-### Bounded payloads
+Writing to a Memory path does not by itself give append-only semantics. Order
+identity, acknowledgement, duplicate handling, and ownership of the mailbox all
+need establishing. Recorded, not solved.
 
-Screeps Memory is capped (~2 MB; segments 100 KB). The journal must be a rolling
-buffer, as `Memory.intelLog` already is at `sys.intel.js:90-96`. The advisor
-report is a summary, not a dump.
+### Bounded payloads and privacy
 
-### Privacy
-
-The advisor report and journal identify partners by index, never by username.
-This matches the existing rule for the strategic model and for Team Net.
+Memory is capped (~2 MB; segments 100 KB), so the journal is a rolling buffer as
+`Memory.intelLog` already is at `sys.intel.js:90-96`, and the advisor report is a
+summary rather than a dump. Partners are identified by index, never by username.
 
 ---
 
 ## 7. Genre lineage
 
-Recorded because it clarifies design decisions rather than merely flattering
-them.
-
 | Source | Contribution |
 |---|---|
-| **Dune II** | The order grammar: issue an order, the unit executes autonomously. Harvesting finite nodes that must be traveled to and held — Screeps sources and remote mining almost exactly. |
-| **Warcraft II** | Squad composition as the unit of play. Fog of war done properly: explored terrain persists on the map while the units within it disappear — which is the observed/structural split in section 8. |
-| **StarCraft II** | The macro/micro distinction. The macro layer is adopted; the micro layer is deliberately refused, because APM is exactly what this control loop cannot have. |
-| **Civilization II** | Development as a legitimate path — explore, settle, improve, trade. Persistent goto across turns. And **advisors**: a seat that reports state and recommends action, inspectable and overridable. |
+| **Dune II** | The order grammar: issue an order, the unit executes autonomously. Harvesting finite nodes that must be traveled to and held. |
+| **Warcraft II** | Squad composition as the unit of play. Fog of war done properly — explored terrain persists while the units within it disappear, which is the observed/structural split in §8. |
+| **StarCraft II** | The macro/micro distinction. Macro adopted; micro deliberately refused, because APM is exactly what this control loop cannot have. |
+| **Civilization II** | Development as a legitimate path — explore, settle, improve, trade. Persistent goto. And **advisors**: a seat that reports state and recommends action, inspectable and overridable. |
 
 The advisor seat is the one worth dwelling on. Civilization II solved the
-interface question this project arrived at from the other direction: an agent
-reading state over REST and proposing missions is an advisor, and advisory is the
-honest framing — visible, auditable, and refusable.
+interface question this project arrived at from the other direction, and advisory
+is the honest framing — visible, auditable, refusable.
 
-### Already present in the bot
-
-| Concept | Existing module |
-|---|---|
-| Doctrine | `sys.epoch` |
-| Terrain improvement | `sys.roads` |
-| Diplomacy | `sys.teamnet` |
-| Primitive advisor report | `Memory.intel` via `sys.intel` |
-| Relationship source of truth | `config.allies` |
-
-The pieces exist. They have never been addressed as layers.
+Already present in the bot: `sys.epoch` is doctrine, `sys.roads` is terrain
+improvement, `sys.teamnet` is diplomacy, `Memory.intel` is a primitive advisor
+report, `config.allies` is the relationship source of truth. The pieces exist;
+they have never been addressed as layers.
 
 ---
 
 ## 8. What this demands of the world model
 
-Content splits three ways, and the split determines write behaviour. This
-supersedes the flat table list in `WORLD_MODEL_PLAN.md`.
+Content splits four ways, and the split determines write behaviour.
 
 | Kind | Write behaviour | Content |
 |---|---|---|
 | **Observed** | Replaced by the next capture | room ownership, RCL, market orders, partner reports |
-| **Structural** | Permanent once learned | terrain, room exits, feature positions |
-| **Authored** | Never overwritten by a capture | marks, mission journal |
+| **Structural** | Permanent once learned | terrain, room exits, source/mineral/controller positions |
+| **Authored** | Never written by a capture | marks, mission journal |
+| **Rules** | Source code, not data | task requirements, part costs, body recipes |
 
-The structural kind resolves the entity question deferred in the audit. Mobile
-entities were excluded from the strategic model because REST-captured positions
-are stale on arrival — which remains true. But **static features never move**.
-Sources, minerals and controllers are permanent facts about a room, and they are
-precisely the "find nodes, mark locations" content the mission layer needs.
+**Static features belong in the strategic model; mobile entities do not.** Creep
+positions captured over REST are stale on arrival. But sources, minerals and
+controllers never move — they are permanent facts, and exactly the "find nodes,
+mark locations" content the mission layer needs.
 
-Structural data belongs in the strategic model. Mobile data does not.
+Deposits and power banks are **not** structural: both decay and disappear.
+They are excluded from the strategic model rather than given a transient table,
+which would be machinery for data nothing currently captures.
 
-Routes matter for the same reason: without room adjacency and travel cost, a
-mission cannot determine whether a squad can reach an objective and return
-inside a creep's lifespan — the binding constraint on all remote work.
+Rules are the fourth kind because they are consumed inside the tick, and SQLite
+is not reachable from in-game. They live in source. If the strategic model ever
+needs a copy, the in-game definition stays authoritative.
 
 ---
 
-## 9. Revised tranche order
+## 9. Tranche order
 
 | Tranche | Scope | Depends on |
 |---|---|---|
-| **A** | Task layer primitive — one creep, `goto`/`stop`, honest reporting | Nothing |
-| **T1-R** | SQLite writer + schema with three content kinds | Nothing |
+| **A** | Task primitive — one creep, `goto`, honest reporting (`TRANCHE_A.md`) | Nothing |
+| **T1-R** | SQLite writer + schema | Nothing |
 | **T2** | Topology sweep, `room_exits`, `features` | T1-R |
 | **M1** | SURVEY mission — squad lifecycle, feeds structural content | A, T2 |
 | **C1** | Control surface — orders in, advisor out, validation | M1 |
-| T3 | Market capture | T1-R |
-| T4 | Team Net capture | T1-R |
-| T5 | Query tool + reference doc | T1-R..T4 |
+| T3 / T4 / T5 | Market, Team Net, query tool | T1-R |
 | M2 | EXPEDITION | M1 |
 | M3–M5 | CLAIM, IMPROVE, CONNECT | M2 |
 | M6 | TRADE | RCL 6 |
 | M7 | RAID | All of the above |
 
-A remains first: it is unblocked, it is the smallest unit that establishes
-honest reporting, and every layer above inherits that property or fails to.
+A is first: it is unblocked, it is the smallest unit that establishes honest
+reporting, and every layer above inherits that property or fails to.
 
----
-
-## Authorization gate
-
-Declared, not commissioned. Tranche A is the recommended first commission.
-No implementation begins without explicit approval.
+This table is the single authority on ordering. Where another document disagrees,
+this one governs.
