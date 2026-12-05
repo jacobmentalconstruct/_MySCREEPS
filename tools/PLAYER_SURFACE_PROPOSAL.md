@@ -164,6 +164,18 @@ still has headroom to spare, while writes stay rare and deliberate.
   confirmed in §3 (`{shard, path, value}`); `get_user_memory` gains the
   base64+gzip decode step §3 found (it currently returns the raw `data`
   string, which callers would otherwise have to decode themselves).
+- New: `tools/token_source.py` — a shared loader, `load_token()`, that
+  replaces `token_from_env()` as the one place every Python tool gets its
+  token from. Checks `SCREEPS_TOKEN` in the environment first; if unset,
+  falls back to parsing it out of `tools/capture_config.bat` (already the
+  real, gitignored, never-committed source — confirmed in this
+  conversation). This fixes the friction that prompted the question: today
+  `capture.bat` works from any shell because it sources its own config,
+  but anything going through `screeps_api.py`'s `token_from_env()` needs
+  `SCREEPS_TOKEN` hand-set in that shell first. One canonical source,
+  no second copy of the secret, nothing to keep in sync. `screeps_capture.py`
+  and the new `player_cli.py` both switch to `load_token()`; `capture.bat`
+  itself is untouched, since its own sourcing already works.
 - New: `tools/player_cli.py` — a thin module exposing plain functions
   (`goto(x, y, ignore_creeps=False)`, `stop()`, `status()`,
   `trace_start(capacity=None)`, `trace()`, `trace_stop()`), each a single
