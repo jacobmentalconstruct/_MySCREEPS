@@ -18,9 +18,12 @@ function getAssignedSource(creep) {
     sources.sort((a, b) => a.pos.y - b.pos.y);
 
     const miners = Object.values(Game.creeps).filter((c) => c.memory.role === 'miner' && c.id !== creep.id);
-    const northCount = miners.filter((c) => c.memory.sourceId === sources[0].id).length;
 
-    const chosen = (northCount < 1 || sources.length === 1) ? sources[0] : sources[1];
+    // Pick the source with the fewest miners currently assigned so replacements
+    // distribute evenly rather than always defaulting to sources[0] when it is vacant.
+    const counts = sources.map(s => miners.filter(c => c.memory.sourceId === s.id).length);
+    const minCount = Math.min(...counts);
+    const chosen = sources[counts.indexOf(minCount)];
     creep.memory.sourceId = chosen.id;
     return chosen;
 }

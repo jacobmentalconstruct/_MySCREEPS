@@ -121,13 +121,15 @@ module.exports = {
             if (pick) {
                 creep.memory.targetContainer = pick.id;
                 if (creep.withdraw(pick, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE) {
-                    logistics.moveTo(creep, pick, { visualizePathStyle: { stroke: '#ffaa00' } });
+                    if (!logistics.shouldHold(creep, pick.pos, 1, 2)) {
+                        logistics.moveTo(creep, pick, { visualizePathStyle: { stroke: '#ffaa00' } });
+                    }
                 }
             } else if (allSource.length > 0) {
                 // No energy anywhere yet — stay near home container so haulers are in position
                 // when miners start filling it rather than idling across the room.
                 const idle = allSource.find(c => c.id === creep.memory.homeContainer) || allSource[0];
-                if (!creep.pos.inRangeTo(idle, 1)) {
+                if (!creep.pos.inRangeTo(idle, 1) && !logistics.shouldHold(creep, idle.pos, 1, 2)) {
                     logistics.moveTo(creep, idle, { visualizePathStyle: { stroke: '#555555' } });
                 }
                 delete creep.memory.targetContainer;

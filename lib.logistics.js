@@ -6,6 +6,20 @@
 const sysEpoch = require('sys.epoch');
 
 module.exports = {
+    // Count creeps within radius of pos, excluding self.
+    nearbyCount(creep, pos, radius) {
+        return pos.findInRange(FIND_CREEPS, radius)
+                  .filter(c => c.id !== creep.id).length;
+    },
+
+    // True when the approach zone is full AND the creep isn't already inside it.
+    // Never gates a creep that is already committed (within radius) — that would
+    // cause oscillation as it tries to back out of a space it already occupies.
+    shouldHold(creep, pos, radius, maxOccupants) {
+        if (creep.pos.inRangeTo(pos, radius)) return false;
+        return this.nearbyCount(creep, pos, radius) >= maxOccupants;
+    },
+
     updateState(creep) {
         if (creep.memory.working && creep.store[RESOURCE_ENERGY] === 0) {
             creep.memory.working = false;
@@ -53,7 +67,10 @@ module.exports = {
         });
         if (container) {
             if (creep.withdraw(container, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE) {
-                this.moveTo(creep, container, { visualizePathStyle: { stroke: '#ffaa00' } });
+                // miner parks on the container tile (1 creep); allow 1 more adjacent — hold if zone full
+                if (!this.shouldHold(creep, container.pos, 1, 2)) {
+                    this.moveTo(creep, container, { visualizePathStyle: { stroke: '#ffaa00' } });
+                }
             }
             return;
         }
