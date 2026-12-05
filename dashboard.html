@@ -396,17 +396,25 @@ section.collapsed .arrow { transform: rotate(-90deg); }
 
 <!-- Status -->
 <div class="stats">
-  <div class="stat"><div class="label">RCL</div><div class="value">2</div></div>
-  <div class="stat"><div class="label">Energy Cap</div><div class="value">300</div></div>
+  <div class="stat"><div class="label">Room</div><div class="value" style="font-size:14px">W23S24</div></div>
+  <div class="stat"><div class="label">Status</div><div class="value ok" style="font-size:12px">Respawn Area (37d)</div></div>
   <div class="stat"><div class="label">Target</div><div class="value ok">RCL 3 + Tower</div></div>
-  <div class="stat"><div class="label">Threat</div><div class="value danger">Jumpp</div></div>
+  <div class="stat"><div class="label">Threat</div><div class="value warn">Jumpp (nearby)</div></div>
   <div class="stat"><div class="label">Allies</div><div class="value" style="font-size:14px">via Memory.allies</div></div>
   <div class="stat"><div class="label">Epoch</div><div class="value" style="font-size:14px" id="currentEpoch">E1_BOOTSTRAP</div></div>
 </div>
 
+<!-- Respawn Boost -->
+<div style="background:rgba(78,222,128,0.08);border:1px solid rgba(78,222,128,0.25);border-radius:4px;padding:12px;margin-bottom:16px;">
+  <strong style="color:var(--ok);">Respawn Boost Mode</strong> &mdash; 37-day respawn protection (W23S24). Suppresses helpers &amp; repairers, adds +2 upgraders to turbocharge RCL progression.<br>
+  <code style="color:var(--accent);font-size:12px;">Memory.respawnBoost = true</code> to enable &nbsp;|&nbsp;
+  <code style="color:var(--accent);font-size:12px;">delete Memory.respawnBoost</code> to disable<br>
+  <span style="font-size:12px;color:var(--text-muted);">Auto-planner places extensions, source containers, controller container, and roads automatically.</span>
+</div>
+
 <!-- Threat callout -->
 <div class="threat-box" style="margin-bottom:16px;">
-  <strong>Active threat: Jumpp</strong> &mdash; T3-boosted wreckers, tower-drain, CLAIM creeps. Safe Mode triggers on CLAIM detection or critical structure damage. Never overwrite room signs.
+  <strong>Nearby threat: Jumpp</strong> &mdash; T3-boosted wreckers, tower-drain, CLAIM creeps. Protected during respawn period. Safe Mode triggers on CLAIM detection or critical structure damage. Never overwrite room signs.
 </div>
 
 <!-- Epoch Ladder -->
@@ -423,7 +431,7 @@ section.collapsed .arrow { transform: rotate(-90deg); }
       <div class="epoch-row"><span class="eid">E4_RCL3_ACTIVE</span><span class="trigger">RCL 3 + tower. Full defense, ramparts 300k.</span><span class="badge">Tower</span></div>
     </div>
     <p style="margin-top:12px;font-size:12px;color:var(--text-muted);">
-      <strong style="color:var(--warn);">Overlays:</strong> O0_WIPE_RECOVERY (0 creeps) | Soft recovery (miner/hauler death) | O1_SIEGE_ALERT (armed hostiles) | Downgrade critical (&lt;4000 ticks)
+      <strong style="color:var(--warn);">Overlays:</strong> O0_WIPE_RECOVERY (0 creeps) | Soft recovery (miner/hauler death) | O1_SIEGE_ALERT (armed hostiles) | Downgrade critical (&lt;4000 ticks) | <strong style="color:var(--ok);">RESPAWN_BOOST</strong> (+2 upgraders, no helpers/repairers)
     </p>
   </div>
 </section>
