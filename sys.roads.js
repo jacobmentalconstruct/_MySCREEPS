@@ -11,6 +11,12 @@ module.exports = {
         if (Game.time % 100 === 10) {
             this.placeExtensions(room, spawn);
         }
+        if (Game.time % 100 === 30) {
+            this.placeTowers(room, spawn);
+        }
+        if (Game.time % 100 === 40) {
+            this.placeRamparts(room, spawn);
+        }
         if (Game.time % 500 === 20) {
             this.placeRoads(room, spawn);
         }
@@ -143,6 +149,99 @@ module.exports = {
         for (const spot of candidates) {
             if (placed >= needed) break;
             if (room.createConstructionSite(spot.x, spot.y, STRUCTURE_EXTENSION) === OK) {
+                placed++;
+            }
+        }
+    },
+
+    placeTowers(room, spawn) {
+        if (room.controller.level < 3) return;
+
+        const maxTowers = CONTROLLER_STRUCTURES[STRUCTURE_TOWER][room.controller.level];
+        const built = room.find(FIND_MY_STRUCTURES, {
+            filter: s => s.structureType === STRUCTURE_TOWER
+        }).length;
+        const sites = room.find(FIND_MY_CONSTRUCTION_SITES, {
+            filter: s => s.structureType === STRUCTURE_TOWER
+        }).length;
+
+        const needed = maxTowers - built - sites;
+        if (needed <= 0) return;
+
+        const terrain = room.getTerrain();
+        const occupied = new Set();
+        room.find(FIND_STRUCTURES).forEach(s => occupied.add(`${s.pos.x},${s.pos.y}`));
+        room.find(FIND_MY_CONSTRUCTION_SITES).forEach(s => occupied.add(`${s.pos.x},${s.pos.y}`));
+
+        const candidates = [];
+        for (let r = 2; r <= 5; r++) {
+            for (let dx = -r; dx <= r; dx++) {
+                for (let dy = -r; dy <= r; dy++) {
+                    if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+                    const x = spawn.pos.x + dx;
+                    const y = spawn.pos.y + dy;
+                    if (x < 2 || x > 47 || y < 2 || y > 47) continue;
+                    if (terrain.get(x, y) !== 0) continue;
+                    if (occupied.has(`${x},${y}`)) continue;
+                    candidates.push({ x, y, dist: spawn.pos.getRangeTo(x, y) });
+                }
+            }
+        }
+
+        candidates.sort((a, b) => a.dist - b.dist);
+        let placed = 0;
+        for (const spot of candidates) {
+            if (placed >= needed) break;
+            if (room.createConstructionSite(spot.x, spot.y, STRUCTURE_TOWER) === OK) {
+                placed++;
+            }
+        }
+    },
+
+    placeRamparts(room, spawn) {
+        if (room.controller.level < 2) return;
+
+        const maxRamparts = CONTROLLER_STRUCTURES[STRUCTURE_RAMPART][room.controller.level];
+        const built = room.find(FIND_MY_STRUCTURES, {
+            filter: s => s.structureType === STRUCTURE_RAMPART
+        }).length;
+        const sites = room.find(FIND_MY_CONSTRUCTION_SITES, {
+            filter: s => s.structureType === STRUCTURE_RAMPART
+        }).length;
+
+        const needed = maxRamparts - built - sites;
+        if (needed <= 0) return;
+
+        const terrain = room.getTerrain();
+        const occupied = new Set();
+        room.find(FIND_STRUCTURES).forEach(s => occupied.add(`${s.pos.x},${s.pos.y}`));
+        room.find(FIND_MY_CONSTRUCTION_SITES).forEach(s => occupied.add(`${s.pos.x},${s.pos.y}`));
+
+        // Seal the room's own border — every plain, unoccupied exit tile is a
+        // place a hostile creep could walk in from an adjacent room.
+        const candidates = [];
+        for (let i = 0; i <= 49; i++) {
+            for (const [x, y] of [[i, 0], [i, 49], [0, i], [49, i]]) {
+                if (terrain.get(x, y) !== 0) continue;
+                const key = `${x},${y}`;
+                if (occupied.has(key)) continue;
+                candidates.push({ x, y, dist: spawn.pos.getRangeTo(x, y) });
+            }
+        }
+
+        const seen = new Set();
+        const deduped = candidates.filter(c => {
+            const key = `${c.x},${c.y}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+        deduped.sort((a, b) => a.dist - b.dist);
+
+        let placed = 0;
+        for (const spot of deduped) {
+            if (placed >= needed) break;
+            if (room.createConstructionSite(spot.x, spot.y, STRUCTURE_RAMPART) === OK) {
                 placed++;
             }
         }

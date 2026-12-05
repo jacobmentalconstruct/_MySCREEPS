@@ -825,6 +825,116 @@ section('Safeguard — fixture realism changes the real production decision');
 }
 
 // ===========================================================================
+section('sys.roads — placeTowers / placeRamparts (real placement logic)');
+// ===========================================================================
+{
+    const sysRoads = require('sys.roads');
+
+    function roadsRoomFixture(opts) {
+        const structures = opts.structures || [];
+        const sites = opts.sites || [];
+        const walls = opts.walls || new Set();
+        return {
+            controller: { level: opts.level },
+            getTerrain: () => ({
+                get: (x, y) => (walls.has(`${x},${y}`) ? TERRAIN_MASK_WALL : 0)
+            }),
+            find(type, findOpts) {
+                let base;
+                if (type === FIND_MY_STRUCTURES || type === FIND_STRUCTURES) base = structures;
+                else if (type === FIND_MY_CONSTRUCTION_SITES) base = sites;
+                else throw new Error(`roadsRoomFixture: unstubbed find type ${type}`);
+                return findOpts && findOpts.filter ? base.filter(findOpts.filter) : base;
+            },
+            createConstructionSite(x, y, structureType) {
+                sites.push({ pos: { x, y }, structureType });
+                return OK;
+            }
+        };
+    }
+
+    function spawnFixture(x, y) {
+        return { pos: { x, y, getRangeTo: (tx, ty) => Math.max(Math.abs(tx - x), Math.abs(ty - y)) } };
+    }
+
+    shim.nextTick();
+    shim.resetGame();
+
+    // placeTowers — below RCL3: no site placed, and no CONTROLLER_STRUCTURES
+    // lookup is even attempted (the level gate short-circuits first).
+    {
+        const room = roadsRoomFixture({ level: 2 });
+        const spawn = spawnFixture(10, 10);
+        sysRoads.placeTowers(room, spawn);
+        assert('placeTowers: below RCL3 places nothing',
+            room.find(FIND_MY_CONSTRUCTION_SITES).length === 0);
+    }
+
+    // placeTowers — RCL3, none built, none occupied: exactly one site placed
+    // (CONTROLLER_STRUCTURES.tower[3] === 1), on plain terrain.
+    {
+        const room = roadsRoomFixture({ level: 3 });
+        const spawn = spawnFixture(10, 10);
+        sysRoads.placeTowers(room, spawn);
+        const sites = room.find(FIND_MY_CONSTRUCTION_SITES);
+        assert('placeTowers: RCL3 with none built places exactly one tower site',
+            sites.length === 1 && sites[0].structureType === STRUCTURE_TOWER,
+            `got ${JSON.stringify(sites)}`);
+    }
+
+    // placeTowers — already at the RCL3 cap (one built): places nothing more.
+    {
+        const room = roadsRoomFixture({
+            level: 3,
+            structures: [{ pos: { x: 13, y: 10 }, structureType: STRUCTURE_TOWER }]
+        });
+        const spawn = spawnFixture(10, 10);
+        sysRoads.placeTowers(room, spawn);
+        assert('placeTowers: already at cap places nothing',
+            room.find(FIND_MY_CONSTRUCTION_SITES).length === 0);
+    }
+
+    // placeRamparts — below RCL2: no site placed.
+    {
+        const room = roadsRoomFixture({ level: 1 });
+        const spawn = spawnFixture(10, 10);
+        sysRoads.placeRamparts(room, spawn);
+        assert('placeRamparts: below RCL2 places nothing',
+            room.find(FIND_MY_CONSTRUCTION_SITES).length === 0);
+    }
+
+    // placeRamparts — RCL2, border open: places ramparts along the room's
+    // plain border tiles, never on a wall tile, up to the needed count.
+    {
+        const walls = new Set();
+        walls.add('0,0'); // one wall corner must never get a rampart site
+        const room = roadsRoomFixture({ level: 2, walls });
+        const spawn = spawnFixture(25, 25);
+        sysRoads.placeRamparts(room, spawn);
+        const sites = room.find(FIND_MY_CONSTRUCTION_SITES);
+        assert('placeRamparts: RCL2 with open border places rampart sites',
+            sites.length > 0 && sites.every(s => s.structureType === STRUCTURE_RAMPART),
+            `got ${sites.length} sites`);
+        assert('placeRamparts: never places on a wall tile',
+            !sites.some(s => s.pos.x === 0 && s.pos.y === 0));
+    }
+
+    // placeRamparts — already occupied border tiles are skipped, not
+    // double-counted or re-placed.
+    {
+        const room = roadsRoomFixture({
+            level: 2,
+            structures: [{ pos: { x: 0, y: 25 }, structureType: STRUCTURE_RAMPART }]
+        });
+        const spawn = spawnFixture(25, 25);
+        sysRoads.placeRamparts(room, spawn);
+        const sites = room.find(FIND_MY_CONSTRUCTION_SITES);
+        assert('placeRamparts: an already-built border tile is not re-placed',
+            !sites.some(s => s.pos.x === 0 && s.pos.y === 25));
+    }
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);
