@@ -17,6 +17,11 @@ const TASK_REQUIRES = { goto: [MOVE] };
 const PATIENCE = 10;
 const DEADLINE = 300;
 
+// Found through real use: a body quietly aged out to under 600 ticks left
+// with nothing surfacing it — a human or agent only sees ticksToLive if
+// they think to check. This threshold is a starting point, not tuned.
+const TTL_WARNING = 150;
+
 const RESULT_NAMES = {};
 RESULT_NAMES[OK] = 'OK';
 RESULT_NAMES[ERR_NOT_OWNER] = 'ERR_NOT_OWNER';
@@ -480,7 +485,8 @@ global.pStatus = function () {
         lines.push(`Body: ${mem.creep || '(none)'} - not alive`);
     } else {
         lines.push(`Body: ${creep.name} at (${creep.pos.x},${creep.pos.y}) in ${creep.room.name}`);
-        lines.push(`Parts: ${creep.body.map((p) => p.type).join(',')}  TTL: ${creep.ticksToLive}`);
+        const ttlNote = creep.ticksToLive < TTL_WARNING ? '  ** DYING SOON — spawn a replacement **' : '';
+        lines.push(`Parts: ${creep.body.map((p) => p.type).join(',')}  TTL: ${creep.ticksToLive}${ttlNote}`);
         lines.push(`Counted as colony workforce: ${config.isColonyCreep(creep)}`);
     }
 

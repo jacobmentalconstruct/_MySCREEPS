@@ -246,6 +246,10 @@ def terrain(room: str, shard: str = "shard1",
     return ""
 
 
+TTL_WARNING = 150  # mirrors role.player.js's TTL_WARNING — found through real
+                    # use: a body quietly aged out with nothing surfacing it.
+
+
 def _print_status(mem: dict[str, Any]) -> None:
     if not mem:
         print("No state in Memory yet for this target.")
@@ -254,7 +258,9 @@ def _print_status(mem: dict[str, Any]) -> None:
     last = mem.get("last")
     order = mem.get("order")
     result = mem.get("orderResult")
-    print(f"Body: {mem.get('creep') or '(none)'}")
+    ttl = (mem.get("survey") or {}).get("self", {}).get("ticksToLive")
+    ttl_note = "  ** DYING SOON — spawn a replacement **" if ttl is not None and ttl < TTL_WARNING else ""
+    print(f"Body: {mem.get('creep') or '(none)'}" + (f"  TTL: {ttl}{ttl_note}" if ttl is not None else ""))
     pos = mem.get("lastObservedPos")
     if pos:
         print(f"Last observed position: ({pos.get('x')},{pos.get('y')}) in "

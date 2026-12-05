@@ -1241,6 +1241,42 @@ section('role.protege — independent second body (real order bridge, no live en
 }
 
 // ===========================================================================
+section('pStatus — low ticksToLive warning (found through real use)');
+// ===========================================================================
+{
+    const rolePlayer = require('role.player');
+
+    shim.nextTick();
+    shim.resetGame();
+    global.Game.creeps = {
+        player_1: {
+            name: 'player_1', pos: { x: 1, y: 1 }, room: { name: 'W1N1' },
+            body: [{ type: MOVE }], ticksToLive: 100,
+            memory: { role: 'player' }
+        }
+    };
+    global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+    const msg = global.pStatus();
+    assert('pStatus: a body under the TTL threshold is flagged as dying soon',
+        /TTL: 100/.test(msg) && /DYING SOON/.test(msg), `got "${msg}"`);
+
+    shim.resetGame();
+    global.Game.creeps = {
+        player_1: {
+            name: 'player_1', pos: { x: 1, y: 1 }, room: { name: 'W1N1' },
+            body: [{ type: MOVE }], ticksToLive: 1400,
+            memory: { role: 'player' }
+        }
+    };
+    global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+    const freshMsg = global.pStatus();
+    assert('pStatus: a healthy TTL is not flagged',
+        /TTL: 1400/.test(freshMsg) && !/DYING SOON/.test(freshMsg), `got "${freshMsg}"`);
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);
