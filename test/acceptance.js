@@ -141,6 +141,17 @@ section('H3 — sys.spawner pioneer fallback (real spawnCreep arguments)');
     // bootstrap fallback, which is gated on creeps.length === 0 after the
     // same colony-only filter H2's control exercises. Same room, same
     // energy; only the population differs.
+    //
+    // This reuses the same room name ('H3_CASE') as the main case above, so
+    // it must advance the tick first — otherwise sys.epoch's per-room-name
+    // cache hands this control the PREVIOUS case's roles/policy regardless
+    // of the new population, exactly the trap the cache-safeguard section
+    // below demonstrates. (The primary gate under test here, sys.spawner's
+    // own creeps.length check, reads Game.creeps directly and is unaffected
+    // by this cache either way — but getRoles()/getPolicy() are not, and a
+    // future assertion against the returned body would have silently used
+    // stale data without this.)
+    shim.nextTick();
     global.Game.creeps = { miner_1: { name: 'miner_1', memory: { role: 'miner' } } };
     let attemptedControl = null;
     const spawnControl = {
@@ -370,6 +381,30 @@ section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)
             t.samples[0].taskId === t.samples[1].taskId && typeof t.samples[0].taskId === 'string');
     }
 
+    // -- Same-tick task identity (R3 preflight #1) ---------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pTraceStart();
+        global.pGoto(40, 40);
+        const idA = global.Memory.player.task.id;
+        global.pGoto(30, 30); // supersede, same tick: no shim.nextTick() between calls
+        const idB = global.Memory.player.task.id;
+
+        assert('player: two orders issued within the same tick get distinct task ids',
+            idA !== idB, `got idA=${idA} idB=${idB}`);
+
+        const t = parse();
+        assert('observer: the superseded order\'s sample carries its own (first) task id',
+            t.samples.length === 1 && t.samples[0].taskId === idA,
+            `got ${JSON.stringify(t.samples)}`);
+    }
+
     // -- Terminal blockage, R1's core regression -----------------------------
     {
         shim.nextTick();
@@ -465,6 +500,8 @@ section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)
         assert('observer: body loss during an active task is captured',
             last.state === 'failed' && last.reason === 'body-lost' && last.engineResult === null,
             `got ${JSON.stringify(last)}`);
+        assert('observer: the session concludes honestly after body loss (R3 preflight #2)',
+            t.active === false, `got active=${t.active}`);
     }
 
     // -- Capacity truncation ---------------------------------------------------

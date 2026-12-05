@@ -34,7 +34,7 @@ function resultName(code) {
 // destroy the evidence before a death could be reported as a failure.
 function store() {
     if (!Memory.player) {
-        Memory.player = { creep: '', task: null, last: null };
+        Memory.player = { creep: '', task: null, last: null, seq: 0 };
     }
     return Memory.player;
 }
@@ -187,6 +187,14 @@ function recordBodyLossSample(mem, task) {
         destOccupants: null,
         note: 'body-lost: position is last known, not freshly observed this tick'
     });
+
+    // Close the session explicitly rather than leaving it "active" forever.
+    // pushSample's own window logic cannot do this: it only closes once the
+    // window has elapsed on a LATER sample, and body-loss produces no later
+    // sample — there is no creep left to call run() with. Without this, a
+    // body-lost trace would sit at active:true indefinitely with a stale
+    // terminalAt, never honestly reporting that it has concluded.
+    trace.active = false;
 }
 
 // --- Execution ---------------------------------------------------------------
@@ -308,8 +316,12 @@ global.pGoto = function (x, y, ignoreCreeps) {
         recordSample(mem, creep, superseded);
     }
 
+    // A sequence number, not just the tick, so two orders issued within the
+    // same tick — e.g. a Memory-order bridge draining a queue — get distinct
+    // ids instead of colliding on `goto@<tick>`.
+    mem.seq = (mem.seq || 0) + 1;
     mem.task = {
-        id: `goto@${Game.time}`,
+        id: `goto@${Game.time}#${mem.seq}`,
         type: 'goto',
         x: x,
         y: y,
