@@ -96,6 +96,29 @@ check("budget: a short bounded run with a tiny interval would still have been "
 # meant a goto in flight could be wiped by the next cycle's survey before
 # the engine ever saw it.
 
+# -- mentor context: a failure must read as an instruction not to repeat it
+# (found live: stating "outcome: failed/no-path" in prose was not enough --
+# the model copied the mentor's exact failed coordinates anyway)
+
+failed_ctx = pa._format_mentor_context({
+    "last": {"type": "goto", "x": 10, "y": 10, "state": "failed", "reason": "no-path"}
+})
+check("mentor context: a failed outcome is phrased as an explicit instruction not to repeat it",
+      "FAILED" in failed_ctx and "Do not repeat" in failed_ctx and "(10,10)" in failed_ctx,
+      failed_ctx)
+
+success_ctx = pa._format_mentor_context({
+    "last": {"type": "goto", "x": 20, "y": 20, "state": "completed", "reason": ""}
+})
+check("mentor context: a successful outcome is phrased as safe to follow, not flagged",
+      "succeeded" in success_ctx and "Do not repeat" not in success_ctx,
+      success_ctx)
+
+no_activity_ctx = pa._format_mentor_context({})
+check("mentor context: no activity falls back to a neutral message",
+      "No recent activity" in no_activity_ctx)
+
+
 source = inspect.getsource(pa.run_cycle)
 check("run_cycle: never bypasses the unresolved-order guard with force=True",
       "force=True" not in source, "found force=True in run_cycle's source")

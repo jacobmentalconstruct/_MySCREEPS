@@ -134,6 +134,13 @@ def _format_perception(survey: dict[str, Any]) -> str:
 
 
 def _format_mentor_context(mentor_status: dict[str, Any]) -> str:
+    """Found live: stating a failed outcome in prose ("outcome: failed/
+    no-path") was not enough -- the model copied the mentor's exact failed
+    coordinates anyway, imitating the action rather than the lesson. A
+    failure is now phrased as an explicit instruction not to repeat it,
+    and a success is phrased as something safe to follow, rather than
+    leaving the model to weigh a neutral-sounding status word itself.
+    """
     if not mentor_status:
         return "No recent activity observed."
     last = mentor_status.get("last")
@@ -141,7 +148,13 @@ def _format_mentor_context(mentor_status: dict[str, Any]) -> str:
     if task:
         return f"Currently: {task.get('type')} -> ({task.get('x')},{task.get('y')})"
     if last:
-        return f"Last did: {last.get('type')} -> ({last.get('x')},{last.get('y')})  outcome: {last.get('state')}/{last.get('reason')}"
+        where = f"({last.get('x')},{last.get('y')})"
+        if last.get("state") == "failed":
+            return (
+                f"The mentor's last {last.get('type')} to {where} FAILED "
+                f"({last.get('reason')}). Do not repeat that exact move -- pick something different."
+            )
+        return f"The mentor's last {last.get('type')} to {where} succeeded. That was a safe move."
     return "No recent activity observed."
 
 
