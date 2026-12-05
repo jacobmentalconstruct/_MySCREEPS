@@ -130,6 +130,8 @@ function buildContext(room) {
         ctrl.ticksToDowngrade < 4000
     );
 
+    const respawnProtected = Boolean(Memory.respawnBoost);
+
     return {
         creeps: creeps.length,
         miners,
@@ -137,10 +139,11 @@ function buildContext(room) {
         towers,
         armedHostiles,
         downgradeCritical,
+        respawnProtected,
         rcl: ctrl ? ctrl.level : 1,
         cap: room.energyCapacityAvailable
     };
-    }
+}
 
 function resolve(room) {
     if (cacheTime !== Game.time) {
@@ -213,10 +216,27 @@ function resolve(room) {
         active = Object.assign({}, active, { roles: boosted });
     }
 
+    if (ctx.respawnProtected && ctx.creeps > 0) {
+        const boosted = active.roles.map(r => {
+            if (r.name === 'upgrader') return Object.assign({}, r, { target: r.target + 2 });
+            if (r.name === 'builder') return Object.assign({}, r, { target: Math.max(r.target, 2) });
+            if (r.name === 'repairer') return Object.assign({}, r, { target: 0 });
+            if (r.name === 'helper') return Object.assign({}, r, { target: 0 });
+            return r;
+        });
+        active = Object.assign({}, active, {
+            id: active.id + '_BOOST',
+            roles: boosted,
+            policy: Object.assign({}, active.policy, { allowHelper: false, rampartTarget: 0 })
+        });
+    }
+
     const ht = helperTarget();
-    active = Object.assign({}, active, {
-        roles: active.roles.map(r => r.name === 'helper' ? Object.assign({}, r, { target: ht }) : r)
-    });
+    if (!ctx.respawnProtected) {
+        active = Object.assign({}, active, {
+            roles: active.roles.map(r => r.name === 'helper' ? Object.assign({}, r, { target: ht }) : r)
+        });
+    }
 
     tickCache[room.name] = active;
     return active;
