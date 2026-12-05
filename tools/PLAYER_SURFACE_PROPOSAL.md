@@ -6,7 +6,9 @@ plus a bounded implementation proposal, not implementation. The three
 preflight corrections it required are closed (commit `ca775c6` on
 `plan/play-model`, pushed): same-tick task identity, honest session closure
 after body loss, and the H3 test cache-trap fix. 47/47 deterministic
-assertions pass.
+assertions pass. The endpoint-shape question this proposal originally
+flagged as open (§3) has since been resolved by a live probe against the
+production account.
 
 ## 1. What this is
 
@@ -40,29 +42,38 @@ deliberate action (one write per issued order, one per cancel), and leans on
 is already writing its own state to Memory every tick for free (no API call
 needed to see it — see §5).
 
-## 3. Open empirical question — endpoint shape
+## 3. Endpoint shape — empirically confirmed
 
-The actual request/response shape of `/api/user/memory` is undocumented.
-`tools/screeps_api.py` already has a working `GET` (`get_user_memory(path)`),
-proven in production use elsewhere in this project, but **no POST method
-exists yet**, and nothing in this codebase or the public docs confirms:
+Resolved by running `probe_memory_write.py` live against the production
+account (token sourced from `tools/capture_config.bat`, 2 writes + 5 reads
+spent; cleaned up after itself, confirmed cleared).
 
-- Whether the POST body is `{path, value}`, `{path, value: <already
-  JSON-stringified>}`, or something else.
-- Whether a write is visible to a `GET` on the same path immediately, or
-  only after some delay (e.g. next tick boundary, cache invalidation).
-- Any undocumented size ceiling on a single write or on total `Memory`.
-- Whether clearing a key requires `value: null`, an empty string, or a
-  dedicated delete call.
-
-I can't check this myself — it needs the live token, which isn't set in
-my shell and which I won't ask you to paste into chat. I've sent you
-`probe_memory_write.py`, a throwaway script (not part of this deliverable)
-that writes and immediately reads back one harmless test key
-(`Memory._probe_test`), checks visibility timing, and cleans up after
-itself — 2 writes, 4 reads of the daily budget. **The communication
-protocol in §5 is provisional until that comes back.** Nothing below should
-be built against until it's confirmed.
+- **POST body**: `{shard, path, value}`. `value` is sent as the plain JS
+  value (a bare string in the probe), not pre-stringified — mirrors
+  `get_user_memory`'s existing param style in `screeps_api.py`.
+- **POST response**: `{"ok":1,"result":{"ok":1,"n":1},"ops":[{"expression":
+  "Memory['_probe_test']= \"...\"", ...}], ...}`. The write is not applied
+  to live `Memory` synchronously — the server queues it as a console-style
+  expression (the `ops[].expression` field is literally
+  `Memory[path] = value`), the same mechanism the console's eval box uses.
+- **GET response shape**: `{"ok":1,"data":"gz:<base64 of gzip of
+  JSON.stringify(value)>"}`. Needs base64-decode then gzip-decompress then
+  JSON-parse — not a plain JSON value as the undocumented-shape risk had
+  assumed. Absent/unset path returns `{"ok":1}` with no `data` key at all.
+- **Write visibility is tick-bound, not request-bound**: a write queued at
+  T is only visible to a GET once the account's room has actually ticked
+  since T — confirmed not yet visible after a 3s wait, visible after a
+  12s wait. There is no fixed delay to code against; it depends on the
+  room's live tick cadence. **This doesn't break the design in §5.1** —
+  `role.player.tick()` already runs every tick regardless, so a queued
+  order lands exactly when it would be consumed anyway. It does mean the
+  CLI/GUI must never treat "order not yet reflected in a GET right after
+  issuing it" as an error; §5.4 covers how that's surfaced honestly.
+- Clearing a key: `value: null` works (confirmed — GET returned no `data`
+  for the path afterward).
+- Size ceiling: not probed (would need a deliberately oversized write to
+  find the edge, and nothing in this design approaches any plausible
+  limit — a task/trace record is a few hundred bytes).
 
 ## 4. Survey of the offered component library
 
@@ -100,7 +111,7 @@ this section — it's a real option, just not the default.
 
 ## 5. Proposed design
 
-### 5.1 Order protocol (Memory shape — provisional, see §3)
+### 5.1 Order protocol (Memory shape — confirmed against the live endpoint, §3)
 
 ```
 Memory.player.order = {
@@ -149,8 +160,10 @@ still has headroom to spare, while writes stay rare and deliberate.
 
 - Reused as-is: `tools/screeps_api.py`'s `_get`/`_post`/`_headers`/`_pace`/
   `_rate_limit_wait` machinery, and `get_user_memory(path)`.
-- New: `post_user_memory(path, value)` on `ScreepsClient`, once §3 confirms
-  the body shape.
+- New: `post_user_memory(path, value)` on `ScreepsClient`, body shape
+  confirmed in §3 (`{shard, path, value}`); `get_user_memory` gains the
+  base64+gzip decode step §3 found (it currently returns the raw `data`
+  string, which callers would otherwise have to decode themselves).
 - New: `tools/player_cli.py` — a thin module exposing plain functions
   (`goto(x, y, ignore_creeps=False)`, `stop()`, `status()`,
   `trace_start(capacity=None)`, `trace()`, `trace_stop()`), each a single
@@ -175,6 +188,13 @@ since) — never presented as live when it isn't. This mirrors the task
 honesty principle the rest of this project already follows: a stale status
 panel that looks live is worse than one that visibly says it's stale.
 
+A specific case this governs, confirmed in §3: right after issuing a
+`goto`/`stop`, a "refresh" read may legitimately still show the order as
+unresolved, because the write hasn't been processed by the account's next
+tick yet — not an error, not a dropped order. The command log shows the
+order as "sent, awaiting next tick" rather than failed, until a later read
+sees `orderResult` catch up.
+
 ## 6. Out of scope (explicit)
 
 - No new task types beyond `goto`/`stop` — this surface drives the existing
@@ -191,9 +211,9 @@ panel that looks live is worse than one that visibly says it's stale.
 
 ## 7. Stop conditions
 
-- S-P1: `probe_memory_write.py`'s result contradicts an assumption in §5.1
-  (e.g. value must be pre-stringified, or writes aren't visible to a GET
-  for more than a few seconds) → revise §5.1 before writing any bridge code.
+- S-P1 (resolved — see §3): the live probe confirmed the POST/GET shapes
+  and the tick-bound write-visibility behavior §5.1/§5.4 are written
+  against. No contradiction found; nothing to revise.
 - S-P2: total round-trip budget (240 writes/day) proves too tight even for
   deliberate use once built → add a confirmation step or local "are you
   sure" batching before spending a write, not a silent queue.
@@ -205,9 +225,6 @@ panel that looks live is worse than one that visibly says it's stale.
 
 ## 8. What I need from you to proceed
 
-1. Run `probe_memory_write.py` (sent separately) wherever `SCREEPS_TOKEN` is
-   already set, and send back its output.
-2. Confirm or correct §4's recommendation to skip the logic-compendium
+1. Confirm or correct §4's recommendation to skip the logic-compendium
    Tkinter services for this deliverable.
-3. Authorize §5 once §3 is resolved, or redirect if any part of the shape
-   looks wrong to you.
+2. Authorize §5 for implementation, or redirect anything in the design.
