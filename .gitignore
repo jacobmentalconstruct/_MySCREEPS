@@ -3,3 +3,4 @@
 *.7z
 tools/capture_config.bat
 tools/protege_log.jsonl
+tools/protege_session_stdout.log
