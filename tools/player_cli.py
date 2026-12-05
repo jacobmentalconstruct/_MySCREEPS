@@ -57,15 +57,17 @@ def _new_order_id(issued_by: str) -> str:
     return f"{issued_by}-{uuid.uuid4().hex[:10]}"
 
 
-def _check_order_slot(client: ScreepsClient, force: bool) -> dict[str, Any]:
-    """Reads current player state and refuses to overwrite an order the
-    engine has not yet reconciled, unless force=True. This is the guard
+def _check_order_slot(client: ScreepsClient, force: bool, target: str) -> dict[str, Any]:
+    """Reads current state for `target` ("player" or "protege" — each has
+    its own Memory key and order bridge) and refuses to overwrite an order
+    the engine has not yet reconciled, unless force=True. This is the guard
     against ordinary command submission silently losing an in-flight order
     — the engine side is already idempotent per order id (see
-    role.player.js's reconcileOrder), but a second write before the first
-    is even seen would still erase it from Memory with no trace.
+    role.player.js's / role.protege.js's reconcileOrder), but a second
+    write before the first is even seen would still erase it from Memory
+    with no trace.
     """
-    mem = client.get_user_memory("player") or {}
+    mem = client.get_user_memory(target) or {}
     order = mem.get("order")
     result = mem.get("orderResult")
     if order and (not result or result.get("id") != order.get("id")):
@@ -77,15 +79,15 @@ def _check_order_slot(client: ScreepsClient, force: bool) -> dict[str, Any]:
     return mem
 
 
-def _issue_order(client: ScreepsClient, order: dict[str, Any], force: bool) -> dict[str, Any]:
-    _check_order_slot(client, force)
-    client.post_user_memory("player.order", order)
+def _issue_order(client: ScreepsClient, order: dict[str, Any], force: bool, target: str) -> dict[str, Any]:
+    _check_order_slot(client, force, target)
+    client.post_user_memory(f"{target}.order", order)
     return {"written": True, "order": order}
 
 
 def goto(x: int, y: int, ignore_creeps: bool = False, force: bool = False,
          shard: str = "shard1", client: ScreepsClient | None = None,
-         issued_by: str = ISSUED_BY) -> dict[str, Any]:
+         issued_by: str = ISSUED_BY, target: str = "player") -> dict[str, Any]:
     client = client or make_client(shard)
     order = {
         "id": _new_order_id(issued_by),
@@ -96,11 +98,12 @@ def goto(x: int, y: int, ignore_creeps: bool = False, force: bool = False,
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
-    return _issue_order(client, order, force)
+    return _issue_order(client, order, force, target)
 
 
 def stop(force: bool = False, shard: str = "shard1",
-          client: ScreepsClient | None = None, issued_by: str = ISSUED_BY) -> dict[str, Any]:
+          client: ScreepsClient | None = None, issued_by: str = ISSUED_BY,
+          target: str = "player") -> dict[str, Any]:
     client = client or make_client(shard)
     order = {
         "id": _new_order_id(issued_by),
@@ -108,7 +111,7 @@ def stop(force: bool = False, shard: str = "shard1",
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
-    return _issue_order(client, order, force)
+    return _issue_order(client, order, force, target)
 
 
 def trace_start(capacity: int | None = None, force: bool = False, shard: str = "shard1",
@@ -121,7 +124,7 @@ def trace_start(capacity: int | None = None, force: bool = False, shard: str = "
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
-    return _issue_order(client, order, force)
+    return _issue_order(client, order, force, "player")
 
 
 def trace_stop(force: bool = False, shard: str = "shard1",
@@ -133,15 +136,17 @@ def trace_stop(force: bool = False, shard: str = "shard1",
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
-    return _issue_order(client, order, force)
+    return _issue_order(client, order, force, "player")
 
 
 def spawn(player_type: str, force: bool = False, shard: str = "shard1",
-          client: ScreepsClient | None = None, issued_by: str = ISSUED_BY) -> dict[str, Any]:
-    """Spawns a new player body from a named template (scout/worker/hauler/
-    guard/medic — see BODY_TEMPLATES in role.player.js) and retires nothing:
-    a body is fixed for its lifetime in Screeps, so this is always
-    spawn-new, never an in-place upgrade of the current one.
+          client: ScreepsClient | None = None, issued_by: str = ISSUED_BY,
+          target: str = "player") -> dict[str, Any]:
+    """Spawns a new body from a named template (scout/worker/hauler/
+    guard/medic — see BODY_TEMPLATES in lib.playerBody.js) under `target`'s
+    role, and retires nothing: a body is fixed for its lifetime in Screeps,
+    so this is always spawn-new, never an in-place upgrade of the current
+    one.
     """
     client = client or make_client(shard)
     order = {
@@ -151,13 +156,13 @@ def spawn(player_type: str, force: bool = False, shard: str = "shard1",
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
-    return _issue_order(client, order, force)
+    return _issue_order(client, order, force, target)
 
 
 def suicide(force: bool = False, shard: str = "shard1", client: ScreepsClient | None = None,
-            issued_by: str = ISSUED_BY) -> dict[str, Any]:
-    """Retires the current player body. The next player-role body to call
-    run() claims the now-empty Memory.player.creep slot automatically.
+            issued_by: str = ISSUED_BY, target: str = "player") -> dict[str, Any]:
+    """Retires the current body for `target`. The next body of its role to
+    call run() claims the now-empty slot automatically.
     """
     client = client or make_client(shard)
     order = {
@@ -166,11 +171,11 @@ def suicide(force: bool = False, shard: str = "shard1", client: ScreepsClient | 
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
-    return _issue_order(client, order, force)
+    return _issue_order(client, order, force, target)
 
 
 def survey(force: bool = False, shard: str = "shard1", client: ScreepsClient | None = None,
-           issued_by: str = ISSUED_BY) -> dict[str, Any]:
+           issued_by: str = ISSUED_BY, target: str = "player") -> dict[str, Any]:
     """Issues a survey order — a write, same unresolved-order guard as any
     other order. The resulting snapshot is read back with survey_data(),
     not returned here, since the write only lands on the account's next
@@ -183,17 +188,19 @@ def survey(force: bool = False, shard: str = "shard1", client: ScreepsClient | N
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
-    return _issue_order(client, order, force)
+    return _issue_order(client, order, force, target)
 
 
-def survey_data(shard: str = "shard1", client: ScreepsClient | None = None) -> dict[str, Any]:
+def survey_data(shard: str = "shard1", client: ScreepsClient | None = None,
+                 target: str = "player") -> dict[str, Any]:
     """Read-only: one GET of just the most recent survey snapshot."""
     client = client or make_client(shard)
-    return client.get_user_memory("player.survey") or {}
+    return client.get_user_memory(f"{target}.survey") or {}
 
 
-def status(shard: str = "shard1", client: ScreepsClient | None = None) -> dict[str, Any]:
-    """Read-only: one GET, no order involved. Returns Memory.player (task,
+def status(shard: str = "shard1", client: ScreepsClient | None = None,
+            target: str = "player") -> dict[str, Any]:
+    """Read-only: one GET, no order involved. Returns Memory[target] (task,
     last, order, orderResult) plus lastObservedPos, derived from the most
     recent trace sample if any trace has ever run — so a caller (the GUI's
     canvas) can show the player's last known position even while idle and
@@ -202,7 +209,7 @@ def status(shard: str = "shard1", client: ScreepsClient | None = None) -> dict[s
     may not need the full history every refresh) — use trace() for that.
     """
     client = client or make_client(shard)
-    mem = client.get_user_memory("player") or {}
+    mem = client.get_user_memory(target) or {}
     trace_data = mem.pop("trace", None)
     if trace_data and trace_data.get("samples"):
         last_sample = trace_data["samples"][-1]
@@ -241,7 +248,7 @@ def terrain(room: str, shard: str = "shard1",
 
 def _print_status(mem: dict[str, Any]) -> None:
     if not mem:
-        print("No player state in Memory yet.")
+        print("No state in Memory yet for this target.")
         return
     task = mem.get("task")
     last = mem.get("last")
@@ -273,6 +280,8 @@ def main() -> int:
     parser.add_argument("--shard", default="shard1")
     parser.add_argument("--force", action="store_true",
                          help="Overwrite an unresolved order instead of refusing.")
+    parser.add_argument("--target", default="player", choices=["player", "protege"],
+                         help="Which body's order bridge to drive (default: player).")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("status")
@@ -306,14 +315,14 @@ def main() -> int:
     try:
         client = make_client(args.shard)
         if args.command == "status":
-            _print_status(status(client=client))
+            _print_status(status(client=client, target=args.target))
         elif args.command == "trace":
             print(trace(client=client))
         elif args.command == "goto":
-            r = goto(args.x, args.y, args.ignore_creeps, args.force, client=client)
+            r = goto(args.x, args.y, args.ignore_creeps, args.force, client=client, target=args.target)
             print(f"Order sent: {r['order']['id']} goto ({args.x},{args.y})")
         elif args.command == "stop":
-            r = stop(args.force, client=client)
+            r = stop(args.force, client=client, target=args.target)
             print(f"Order sent: {r['order']['id']} stop")
         elif args.command == "trace-start":
             r = trace_start(args.capacity, args.force, client=client)
@@ -324,15 +333,15 @@ def main() -> int:
         elif args.command == "terrain":
             print(terrain(args.room, client=client))
         elif args.command == "survey":
-            r = survey(args.force, client=client)
+            r = survey(args.force, client=client, target=args.target)
             print(f"Order sent: {r['order']['id']} survey")
         elif args.command == "survey-data":
-            print(survey_data(client=client))
+            print(survey_data(client=client, target=args.target))
         elif args.command == "spawn":
-            r = spawn(args.player_type, args.force, client=client)
+            r = spawn(args.player_type, args.force, client=client, target=args.target)
             print(f"Order sent: {r['order']['id']} spawn {args.player_type}")
         elif args.command == "suicide":
-            r = suicide(args.force, client=client)
+            r = suicide(args.force, client=client, target=args.target)
             print(f"Order sent: {r['order']['id']} suicide")
     except (UnresolvedOrderError, ScreepsAuthError, ScreepsRateLimitError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

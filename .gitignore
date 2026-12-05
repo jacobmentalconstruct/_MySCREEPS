@@ -2,3 +2,4 @@
 .mapper/.venv/
 *.7z
 tools/capture_config.bat
+tools/protege_log.jsonl

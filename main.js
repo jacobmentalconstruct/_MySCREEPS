@@ -37,9 +37,11 @@ global.sfx = sysAudio.toggle;
 
 const roleHauler = require('role.hauler');
 const rolePlayer = require('role.player');
+const roleProtege = require('role.protege');
 
 const roles = {
     player:    rolePlayer,
+    protege:   roleProtege,
     pioneer:   require('role.harvester'),
     miner:     require('role.miner'),
     hauler:    roleHauler,
@@ -97,6 +99,9 @@ global.help = function () {
         'pTraceStop()       Stop observing (record is preserved)',
         'pSpawn(type)       Spawn a new player body: scout/worker/hauler/guard/medic',
         'pSuicide()         Retire the current player body (slot auto-reclaimed by the next one)',
+        '--- protege (independent second body, driven by tools/player_agent.py) ---',
+        'Memory.protege     Its own order bridge, separate from Memory.player',
+        'Drive it from Python with tools/player_cli.py --target protege ...',
     ].join('\n');
 };
 
@@ -120,8 +125,10 @@ module.exports.loop = function () {
         sysRoads.run(primarySpawn.room);
     }
 
-    // Reconcile the player task even on ticks where its body no longer exists.
+    // Reconcile the player/protege tasks even on ticks where their body no
+    // longer exists.
     rolePlayer.tick();
+    roleProtege.tick();
 
     for (const creep of Object.values(Game.creeps)) {
         if (creep.memory.role === 'harvester') {

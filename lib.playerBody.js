@@ -1,0 +1,146 @@
+/**
+ * Module: lib.playerBody
+ * Responsibility: Shared, Memory-key-agnostic helpers for an independently
+ * controlled body — body templates, a room+self survey snapshot, and the
+ * spawn/suicide/history lifecycle a body goes through when it is retired
+ * and replaced rather than upgraded in place.
+ * How to use: Required by role.player and role.protege, each of which owns
+ * its own Memory slot, task model and order vocabulary. Nothing here reads
+ * or writes Memory directly — callers pass in the store object they own.
+ */
+
+// A creep's body is fixed for its lifetime — Screeps has no way to add parts
+// to a live creep — so trying a different shape means spawning a new body
+// and retiring the old one, never mutating one in place.
+const BODY_TEMPLATES = {
+    scout: [MOVE],
+    worker: [WORK, CARRY, MOVE],
+    hauler: [CARRY, CARRY, MOVE, MOVE],
+    guard: [ATTACK, MOVE, MOVE],
+    medic: [HEAL, MOVE]
+};
+
+/**
+ * Builds a room + self snapshot for the given creep. Pure function of
+ * engine state and the ally whitelist — does not touch Memory at all; the
+ * caller decides where (if anywhere) to store the result.
+ */
+function survey(creep, allies) {
+    allies = allies || [];
+    const room = creep.room;
+
+    const sources = room.find(FIND_SOURCES).map((s) => ({
+        id: s.id, x: s.pos.x, y: s.pos.y, energy: s.energy, energyCapacity: s.energyCapacity
+    }));
+
+    const minerals = room.find(FIND_MINERALS).map((m) => ({
+        id: m.id, x: m.pos.x, y: m.pos.y, mineralType: m.mineralType, density: m.density
+    }));
+
+    const structures = room.find(FIND_STRUCTURES).map((s) => ({
+        id: s.id, x: s.pos.x, y: s.pos.y, structureType: s.structureType,
+        my: s.my === true, hits: s.hits !== undefined ? s.hits : null
+    }));
+
+    const creeps = room.find(FIND_CREEPS)
+        .filter((c) => c.name !== creep.name)
+        .map((c) => ({
+            name: c.name,
+            x: c.pos.x,
+            y: c.pos.y,
+            relation: c.my ? 'me' : (c.owner && allies.includes(c.owner.username) ? 'ally' : 'hostile'),
+            role: c.my ? c.memory.role : null
+        }));
+
+    const controller = room.controller ? {
+        x: room.controller.pos.x,
+        y: room.controller.pos.y,
+        my: room.controller.my === true,
+        level: room.controller.level,
+        relation: room.controller.my ? 'me' :
+            (!room.controller.owner ? 'unowned' :
+                (allies.includes(room.controller.owner.username) ? 'ally' : 'hostile'))
+    } : null;
+
+    const exits = (typeof Game.map !== 'undefined' && Game.map.describeExits) ?
+        Game.map.describeExits(room.name) : {};
+
+    const self = {
+        hits: creep.hits,
+        hitsMax: creep.hitsMax,
+        fatigue: creep.fatigue,
+        ticksToLive: creep.ticksToLive,
+        parts: creep.body.map((p) => p.type),
+        carry: Object.assign({}, creep.store),
+        carryCapacity: creep.store.getCapacity()
+    };
+
+    return {
+        tick: Game.time,
+        room: room.name,
+        pos: { x: creep.pos.x, y: creep.pos.y },
+        self: self,
+        sources: sources,
+        minerals: minerals,
+        structures: structures,
+        creeps: creeps,
+        controller: controller,
+        exits: exits
+    };
+}
+
+/**
+ * Spawns a new body from a named template under the given role, and logs
+ * it to mem.history. Does not touch the caller's "which creep is active"
+ * field — the new creep claims that itself, the first tick it calls run().
+ */
+function spawnBody(mem, type, roleName, resultName) {
+    const body = BODY_TEMPLATES[type];
+    if (!body) {
+        return {
+            accepted: false, reason: 'unknown-type',
+            message: `Unknown body type "${type}". Known: ${Object.keys(BODY_TEMPLATES).join(', ')}`
+        };
+    }
+
+    const spawn = Object.values(Game.spawns).find((s) => !s.spawning);
+    if (!spawn) {
+        return { accepted: false, reason: 'no-spawn', message: 'No idle spawn available.' };
+    }
+
+    const name = `${roleName}_${type}_${Game.time}`;
+    const result = spawn.spawnCreep(body, name, { memory: { role: roleName, playerType: type } });
+    if (result !== OK) {
+        return { accepted: false, reason: 'spawn-failed', message: `spawnCreep failed: ${resultName(result)}` };
+    }
+
+    if (!mem.history) mem.history = [];
+    mem.history.push({ type: type, name: name, spawnedAt: Game.time, diedAt: null });
+
+    return { accepted: true, message: `Spawning ${type} [${body.join(',')}] as ${name}` };
+}
+
+/** suicide() works on any body regardless of parts. */
+function suicideBody(mem, creep, resultName) {
+    if (!creep) {
+        return { accepted: false, reason: 'no-body', message: 'No body. Spawn one first.' };
+    }
+    const result = creep.suicide();
+    if (result !== OK) {
+        return { accepted: false, reason: 'suicide-failed', message: `suicide() failed: ${resultName(result)}` };
+    }
+    return { accepted: true, message: `${creep.name} suicided. The slot will be claimed by the next body of its role.` };
+}
+
+/**
+ * Closes out the history entry for whichever body just died, independent
+ * of any task state. Callers hold mem at the Memory root (not creep.memory)
+ * specifically so this survives the body that earned it.
+ */
+function closeHistory(mem, deadName) {
+    if (!mem.history || !deadName) return;
+    const open = mem.history.find((h) => h.name === deadName && !h.diedAt);
+    if (open) open.diedAt = Game.time;
+}
+
+module.exports = { BODY_TEMPLATES, survey, spawnBody, suicideBody, closeHistory };

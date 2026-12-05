@@ -4,23 +4,13 @@
  * How to use: Registered under the 'player' role in main.js. Call tick() once per tick. Drive from the console with pGoto(x, y), pStop(), pStatus(), pSurvey(), pSurveyData(). Observe with pTraceStart(), pTrace(), pTraceStop(). Change bodies with pSpawn(type) and pSuicide() — a body is fixed for its lifetime, so trying a different one is always spawn-new/retire-old, never an in-place upgrade. Known types: scout, worker, hauler, guard, medic (BODY_TEMPLATES).
  */
 const config = require('config');
+const playerBody = require('lib.playerBody');
+const BODY_TEMPLATES = playerBody.BODY_TEMPLATES;
 
 // Rules: which body parts a task requires. Capabilities themselves are never
 // stored — they are read live from getActiveBodyparts, so a damaged creep
 // loses tasks from its available set without any bookkeeping.
 const TASK_REQUIRES = { goto: [MOVE] };
-
-// Named body templates for experimentation. A creep's body is fixed for its
-// lifetime — Screeps has no way to add parts to a live creep — so trying a
-// different shape means spawning a new body and retiring the old one, never
-// mutating one in place.
-const BODY_TEMPLATES = {
-    scout: [MOVE],
-    worker: [WORK, CARRY, MOVE],
-    hauler: [CARRY, CARRY, MOVE, MOVE],
-    guard: [ATTACK, MOVE, MOVE],
-    medic: [HEAL, MOVE]
-};
 
 // Both bounded values are starting points, not established answers. Too short
 // calls ordinary traffic terminal; too long conceals a genuine stall.
@@ -49,17 +39,6 @@ function store() {
         Memory.player = { creep: '', task: null, last: null, seq: 0 };
     }
     return Memory.player;
-}
-
-// Closes out the history entry for whichever body just died, independent of
-// whether a task was active. Memory.player (and its history) lives at the
-// Memory root, not creep.memory, specifically so this survives the body
-// that earned it — sys.memory.run() deletes Memory.creeps for the dead
-// before this ever gets a chance to run otherwise.
-function closeHistory(mem) {
-    if (!mem.history || !mem.creep) return;
-    const open = mem.history.find((h) => h.name === mem.creep && !h.diedAt);
-    if (open) open.diedAt = Game.time;
 }
 
 function can(creep, type) {
@@ -316,7 +295,7 @@ module.exports = {
         const mem = store();
         reconcileOrder(mem);
         if (mem.creep && !Game.creeps[mem.creep]) {
-            closeHistory(mem);
+            playerBody.closeHistory(mem, mem.creep);
         }
         if (!mem.task) return;
         if (mem.creep && !Game.creeps[mem.creep]) {
@@ -429,30 +408,7 @@ function doStop() {
 // if empty or its holder is gone"), which is also how a slot recovers after
 // doSuicide() or any other death with nothing waiting to replace it.
 function doSpawn(type) {
-    const body = BODY_TEMPLATES[type];
-    if (!body) {
-        return {
-            accepted: false, reason: 'unknown-type',
-            message: `Unknown player type "${type}". Known: ${Object.keys(BODY_TEMPLATES).join(', ')}`
-        };
-    }
-
-    const spawn = Object.values(Game.spawns).find((s) => !s.spawning);
-    if (!spawn) {
-        return { accepted: false, reason: 'no-spawn', message: 'No idle spawn available.' };
-    }
-
-    const name = `player_${type}_${Game.time}`;
-    const result = spawn.spawnCreep(body, name, { memory: { role: 'player', playerType: type } });
-    if (result !== OK) {
-        return { accepted: false, reason: 'spawn-failed', message: `spawnCreep failed: ${resultName(result)}` };
-    }
-
-    const mem = store();
-    if (!mem.history) mem.history = [];
-    mem.history.push({ type: type, name: name, spawnedAt: Game.time, diedAt: null });
-
-    return { accepted: true, message: `Spawning ${type} [${body.join(',')}] as ${name}` };
+    return playerBody.spawnBody(store(), type, 'player', resultName);
 }
 
 // suicide() works on any body regardless of parts — it is always available,
@@ -460,16 +416,7 @@ function doSpawn(type) {
 function doSuicide() {
     const mem = store();
     const creep = Game.creeps[mem.creep];
-    if (!creep) {
-        return { accepted: false, reason: 'no-body', message: 'No player body. Spawn one with memory { role: "player" }.' };
-    }
-
-    const result = creep.suicide();
-    if (result !== OK) {
-        return { accepted: false, reason: 'suicide-failed', message: `suicide() failed: ${resultName(result)}` };
-    }
-
-    return { accepted: true, message: `${creep.name} suicided. The slot will be claimed by the next player-role body.` };
+    return playerBody.suicideBody(mem, creep, resultName);
 }
 
 // A survey is a snapshot, not a task: it has no progress, no deadline, no
@@ -484,83 +431,17 @@ function doSurvey() {
         return { accepted: false, reason: 'no-body', message: 'No player body. Spawn one with memory { role: "player" }.' };
     }
 
-    const room = creep.room;
-    const allies = Memory.allies || [];
-
-    const sources = room.find(FIND_SOURCES).map((s) => ({
-        id: s.id, x: s.pos.x, y: s.pos.y, energy: s.energy, energyCapacity: s.energyCapacity
-    }));
-
-    const minerals = room.find(FIND_MINERALS).map((m) => ({
-        id: m.id, x: m.pos.x, y: m.pos.y, mineralType: m.mineralType, density: m.density
-    }));
-
-    const structures = room.find(FIND_STRUCTURES).map((s) => ({
-        id: s.id, x: s.pos.x, y: s.pos.y, structureType: s.structureType,
-        my: s.my === true, hits: s.hits !== undefined ? s.hits : null
-    }));
-
-    // 'relation' reuses the same ally list the rest of the colony already
-    // trusts (Memory.allies) — not a second classification scheme.
-    const creeps = room.find(FIND_CREEPS)
-        .filter((c) => c.name !== creep.name)
-        .map((c) => ({
-            name: c.name,
-            x: c.pos.x,
-            y: c.pos.y,
-            relation: c.my ? 'me' : (c.owner && allies.includes(c.owner.username) ? 'ally' : 'hostile'),
-            role: c.my ? c.memory.role : null
-        }));
-
-    const controller = room.controller ? {
-        x: room.controller.pos.x,
-        y: room.controller.pos.y,
-        my: room.controller.my === true,
-        level: room.controller.level,
-        relation: room.controller.my ? 'me' :
-            (!room.controller.owner ? 'unowned' :
-                (allies.includes(room.controller.owner.username) ? 'ally' : 'hostile'))
-    } : null;
-
-    const exits = (typeof Game.map !== 'undefined' && Game.map.describeExits) ?
-        Game.map.describeExits(room.name) : {};
-
-    // Self-state: what the body itself can currently do, read live from the
-    // same getActiveBodyparts pattern TASK_REQUIRES already relies on, not
-    // tracked separately — a damaged or re-equipped body reports accurately
-    // with no bookkeeping to go stale.
-    const carryCapacity = creep.store.getCapacity();
-    const self = {
-        hits: creep.hits,
-        hitsMax: creep.hitsMax,
-        fatigue: creep.fatigue,
-        ticksToLive: creep.ticksToLive,
-        parts: creep.body.map((p) => p.type),
-        carry: Object.assign({}, creep.store),
-        carryCapacity: carryCapacity
-    };
-
-    mem.survey = {
-        tick: Game.time,
-        room: room.name,
-        pos: { x: creep.pos.x, y: creep.pos.y },
-        self: self,
-        sources: sources,
-        minerals: minerals,
-        structures: structures,
-        creeps: creeps,
-        controller: controller,
-        exits: exits
-    };
+    const snapshot = playerBody.survey(creep, Memory.allies || []);
+    mem.survey = snapshot;
 
     return {
         accepted: true,
-        message: `Surveyed ${room.name} @ (${creep.pos.x},${creep.pos.y}): ` +
-            `self [${self.parts.join(',')}] ${self.hits}/${self.hitsMax}hp, ` +
-            `${sources.length} source(s), ${minerals.length} mineral(s), ` +
-            `${structures.length} structure(s), ${creeps.length} other creep(s), ` +
-            `controller ${controller ? controller.relation : 'none'}, ` +
-            `${Object.keys(exits).length} exit(s)`
+        message: `Surveyed ${snapshot.room} @ (${snapshot.pos.x},${snapshot.pos.y}): ` +
+            `self [${snapshot.self.parts.join(',')}] ${snapshot.self.hits}/${snapshot.self.hitsMax}hp, ` +
+            `${snapshot.sources.length} source(s), ${snapshot.minerals.length} mineral(s), ` +
+            `${snapshot.structures.length} structure(s), ${snapshot.creeps.length} other creep(s), ` +
+            `controller ${snapshot.controller ? snapshot.controller.relation : 'none'}, ` +
+            `${Object.keys(snapshot.exits).length} exit(s)`
     };
 }
 

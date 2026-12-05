@@ -663,7 +663,7 @@ section('Player body lifecycle — pSpawn/pSuicide/history (real role.player)');
 
         const msg = global.pSpawn('nonsense-type');
         assert('pSpawn: an unknown body type is rejected',
-            /Unknown player type/.test(msg), `got "${msg}"`);
+            /Unknown body type/.test(msg), `got "${msg}"`);
         assert('pSpawn: an unknown body type never calls spawnCreep',
             calls.length === 0);
     }
@@ -710,7 +710,7 @@ section('Player body lifecycle — pSpawn/pSuicide/history (real role.player)');
         global.Game.creeps = {};
         global.Memory.player = { creep: 'gone', task: null, last: null };
         assert('pSuicide: with no live body, the call is refused rather than throwing',
-            /No player body/.test(global.pSuicide()));
+            /No body/.test(global.pSuicide()));
     }
 
     // -- pSuicide calls creep.suicide() --------------------------------------
@@ -1098,6 +1098,145 @@ section('sys.roads — placeTowers / placeRamparts (real placement logic)');
         const sites = room.find(FIND_MY_CONSTRUCTION_SITES);
         assert('placeRamparts: an already-built border tile is not re-placed',
             !sites.some(s => s.pos.x === 0 && s.pos.y === 25));
+    }
+}
+
+// ===========================================================================
+section('role.protege — independent second body (real order bridge, no live engine)');
+// ===========================================================================
+{
+    const roleProtege = require('role.protege');
+
+    function protegeCreep(name, x, y, opts) {
+        opts = opts || {};
+        return Object.assign({
+            name: name,
+            pos: { x, y },
+            body: [{ type: MOVE }],
+            store: Object.create({ getCapacity: () => 0 }),
+            moveTo: () => OK,
+            getActiveBodyparts: (t) => (t === MOVE ? 1 : 0)
+        }, opts);
+    }
+
+    // -- run() claims an empty slot and moves toward a set target ----------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.protege = { creep: '', target: null };
+        let moveCalls = [];
+        const creep = protegeCreep('protege_1', 5, 5, {
+            moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
+        });
+        global.Game.creeps = { protege_1: creep };
+
+        roleProtege.run(creep);
+        assert('protege run(): claims an empty slot',
+            global.Memory.protege.creep === 'protege_1');
+
+        global.Memory.protege.order = { id: 'pg-1', type: 'goto', x: 20, y: 20 };
+        roleProtege.tick();
+        roleProtege.run(creep);
+        assert('protege: a goto order sets a target, and run() moves toward it',
+            moveCalls.length === 1 && moveCalls[0].x === 20 && moveCalls[0].y === 20);
+    }
+
+    // -- Arriving at the target clears it, no further moveTo calls ---------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        let moveCalls = 0;
+        const creep = protegeCreep('protege_2', 20, 20, { moveTo: () => { moveCalls++; return OK; } });
+        global.Game.creeps = { protege_2: creep };
+        global.Memory.protege = { creep: 'protege_2', target: { x: 20, y: 20 } };
+
+        roleProtege.run(creep);
+        assert('protege: arriving at the target clears it without moving further',
+            global.Memory.protege.target === null && moveCalls === 0);
+    }
+
+    // -- A body with no MOVE part is refused a goto order -------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const creep = protegeCreep('protege_3', 5, 5, {
+            body: [{ type: WORK }],
+            getActiveBodyparts: (t) => (t === MOVE ? 0 : 1)
+        });
+        global.Game.creeps = { protege_3: creep };
+        global.Memory.protege = { creep: 'protege_3', target: null };
+
+        global.Memory.protege.order = { id: 'pg-2', type: 'goto', x: 1, y: 1 };
+        roleProtege.tick();
+        assert('protege: a goto order is refused without a MOVE part',
+            global.Memory.protege.orderResult.accepted === false &&
+            global.Memory.protege.target === null);
+    }
+
+    // -- Survey reuses the same lib.playerBody snapshot role.player uses ---
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const room = shim.makeRoom({
+            name: 'PROTEGE_SURVEY',
+            find: {
+                [FIND_SOURCES]: [{ id: 's1', pos: { x: 1, y: 1 }, energy: 100, energyCapacity: 100 }],
+                [FIND_MINERALS]: [], [FIND_STRUCTURES]: [],
+                [FIND_CREEPS]: [{ name: 'protege_4', pos: { x: 2, y: 2 }, my: true }]
+            },
+            controller: { my: true, level: 1 }
+        });
+        const creep = protegeCreep('protege_4', 2, 2, { room });
+        global.Game.creeps = { protege_4: creep };
+        global.Game.map = { describeExits: () => ({}) };
+        global.Memory.protege = { creep: 'protege_4', target: null };
+        global.Memory.allies = [];
+
+        global.Memory.protege.order = { id: 'pg-3', type: 'survey' };
+        roleProtege.tick();
+        assert('protege: a survey order populates mem.survey via the shared lib',
+            global.Memory.protege.survey && global.Memory.protege.survey.sources.length === 1 &&
+            global.Memory.protege.survey.self.parts.join(',') === 'move');
+    }
+
+    // -- Spawn/suicide/history use the same shared lifecycle as role.player -
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const calls = [];
+        global.Game.spawns = {
+            Spawn1: { spawning: null, spawnCreep: (body, name, opts) => { calls.push({ body, name, opts }); return OK; } }
+        };
+        global.Memory.protege = { creep: '', target: null };
+
+        global.Memory.protege.order = { id: 'pg-4', type: 'spawn', playerType: 'guard' };
+        roleProtege.tick();
+        assert('protege: a spawn order tags the new creep with role "protege"',
+            calls.length === 1 && calls[0].opts.memory.role === 'protege' && calls[0].opts.memory.playerType === 'guard');
+        assert('protege: the spawn is logged to its own history',
+            global.Memory.protege.history.length === 1 && global.Memory.protege.history[0].type === 'guard');
+
+        global.Game.creeps = { protege_5: protegeCreep('protege_5', 0, 0, { suicide: () => OK }) };
+        global.Memory.protege.creep = 'protege_5';
+        global.Memory.protege.order = { id: 'pg-5', type: 'suicide' };
+        shim.nextTick();
+        roleProtege.tick();
+        assert('protege: a suicide order is reconciled',
+            global.Memory.protege.orderResult.id === 'pg-5' && global.Memory.protege.orderResult.accepted === true);
+
+        global.Memory.protege.history.push({ type: 'guard', name: 'protege_5', spawnedAt: shim.tick() - 10, diedAt: null });
+        global.Game.creeps = {};
+        roleProtege.tick();
+        const entry = global.Memory.protege.history.find((h) => h.name === 'protege_5');
+        assert('protege: tick() closes the history entry once the body is gone',
+            entry.diedAt === shim.tick());
+    }
+
+    // -- Not counted as colony workforce, same as role.player ---------------
+    {
+        const config = require('config');
+        assert('config: protege is registered as an independent role, like player',
+            config.independentRoles.includes('protege'));
     }
 }
 

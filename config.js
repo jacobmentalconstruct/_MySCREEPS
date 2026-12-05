@@ -7,7 +7,7 @@
 // Roles driven by an individual controller rather than colony automation.
 // Excluded from workforce counts so an experimental body cannot suppress
 // wipe recovery in sys.epoch or sys.spawner.
-const INDEPENDENT_ROLES = ['player'];
+const INDEPENDENT_ROLES = ['player', 'protege'];
 
 module.exports = {
     independentRoles: INDEPENDENT_ROLES,
