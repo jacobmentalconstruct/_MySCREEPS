@@ -448,10 +448,26 @@ function doSurvey() {
     const exits = (typeof Game.map !== 'undefined' && Game.map.describeExits) ?
         Game.map.describeExits(room.name) : {};
 
+    // Self-state: what the body itself can currently do, read live from the
+    // same getActiveBodyparts pattern TASK_REQUIRES already relies on, not
+    // tracked separately — a damaged or re-equipped body reports accurately
+    // with no bookkeeping to go stale.
+    const carryCapacity = creep.store.getCapacity();
+    const self = {
+        hits: creep.hits,
+        hitsMax: creep.hitsMax,
+        fatigue: creep.fatigue,
+        ticksToLive: creep.ticksToLive,
+        parts: creep.body.map((p) => p.type),
+        carry: Object.assign({}, creep.store),
+        carryCapacity: carryCapacity
+    };
+
     mem.survey = {
         tick: Game.time,
         room: room.name,
         pos: { x: creep.pos.x, y: creep.pos.y },
+        self: self,
         sources: sources,
         minerals: minerals,
         structures: structures,
@@ -463,6 +479,7 @@ function doSurvey() {
     return {
         accepted: true,
         message: `Surveyed ${room.name} @ (${creep.pos.x},${creep.pos.y}): ` +
+            `self [${self.parts.join(',')}] ${self.hits}/${self.hitsMax}hp, ` +
             `${sources.length} source(s), ${minerals.length} mineral(s), ` +
             `${structures.length} structure(s), ${creeps.length} other creep(s), ` +
             `controller ${controller ? controller.relation : 'none'}, ` +

@@ -639,12 +639,25 @@ section('Survey — role.player (real doSurvey, no live engine)');
 {
     const rolePlayer = require('role.player');
 
-    function surveyCreep(x, y, room) {
-        return {
+    // Mirrors real Store semantics: getCapacity lives on the prototype, not
+    // as an own enumerable property, so Object.assign({}, store) in
+    // production (role.player's self.carry) picks up only resource amounts
+    // — exactly as it would against the real engine's Store object.
+    function makeStore(contents, capacity) {
+        const store = Object.create({ getCapacity: () => capacity });
+        return Object.assign(store, contents || {});
+    }
+
+    function surveyCreep(x, y, room, opts) {
+        opts = opts || {};
+        return Object.assign({
             name: 'player_1',
             pos: { x, y },
-            room: room
-        };
+            room: room,
+            hits: 100, hitsMax: 100, fatigue: 0, ticksToLive: 1400,
+            body: [{ type: MOVE }],
+            store: makeStore({}, 0)
+        }, opts);
     }
 
     // -- A populated room reports every category --------------------------
@@ -665,7 +678,13 @@ section('Survey — role.player (real doSurvey, no live engine)');
             },
             controller: { my: true, level: 3 }
         });
-        global.Game.creeps = { player_1: surveyCreep(25, 25, room) };
+        global.Game.creeps = {
+            player_1: surveyCreep(25, 25, room, {
+                hits: 80, hitsMax: 100, fatigue: 2, ticksToLive: 900,
+                body: [{ type: MOVE }, { type: WORK }, { type: CARRY }],
+                store: makeStore({ energy: 30 }, 50)
+            })
+        };
         global.Game.map = { describeExits: () => ({ 1: 'SURVEY_NORTH', 3: 'SURVEY_EAST' }) };
         global.Memory.player = { creep: 'player_1', task: null, last: null };
         global.Memory.allies = [];
@@ -675,8 +694,19 @@ section('Survey — role.player (real doSurvey, no live engine)');
             /1 source/.test(msg) && /1 mineral/.test(msg) && /1 structure/.test(msg) &&
             /2 other creep/.test(msg) && /2 exit/.test(msg),
             `got "${msg}"`);
+        assert('survey: the summary message reports self body parts and hp',
+            /\[move,work,carry\]/.test(msg) && /80\/100hp/.test(msg),
+            `got "${msg}"`);
 
         const data = JSON.parse(global.pSurveyData());
+        assert('survey: self reports live body parts, damage, fatigue and carry',
+            data.self.parts.join(',') === 'move,work,carry' &&
+            data.self.hits === 80 && data.self.hitsMax === 100 &&
+            data.self.fatigue === 2 && data.self.ticksToLive === 900 &&
+            data.self.carry.energy === 30 && data.self.carryCapacity === 50,
+            `got ${JSON.stringify(data.self)}`);
+        assert('survey: self.carry carries no stray method from the Store prototype',
+            Object.keys(data.self.carry).length === 1 && data.self.carry.energy === 30);
         assert('survey: sources are reported with position and energy',
             data.sources.length === 1 && data.sources[0].x === 5 && data.sources[0].energy === 1500);
         assert('survey: minerals are reported',
