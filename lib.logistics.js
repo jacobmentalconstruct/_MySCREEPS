@@ -29,8 +29,27 @@ module.exports = {
         }
     },
 
+    // Ticks without displacement before we punch through with ignoreCreeps.
+    // Low enough to un-knot quickly; high enough not to trigger on fatigue pauses.
+    // Fatigue ticks are skipped from the count so loaded creeps don't false-fire.
     moveTo(creep, target, opts) {
-        return creep.moveTo(target, opts);
+        const STALL_PATIENCE = 3;
+
+        const lx = creep.memory._lx;
+        const ly = creep.memory._ly;
+        const moved = lx === undefined || lx !== creep.pos.x || ly !== creep.pos.y;
+
+        if (moved || creep.fatigue > 0) {
+            creep.memory._sc = 0;
+        } else {
+            creep.memory._sc = (creep.memory._sc || 0) + 1;
+        }
+        creep.memory._lx = creep.pos.x;
+        creep.memory._ly = creep.pos.y;
+
+        const stalling = creep.memory._sc >= STALL_PATIENCE;
+        const moveOpts = stalling ? Object.assign({}, opts, { ignoreCreeps: true }) : opts;
+        return creep.moveTo(target, moveOpts);
     },
 
     acquireEnergy(creep) {
