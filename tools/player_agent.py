@@ -222,12 +222,12 @@ def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
 
     if not status.get("creep"):
         print(f"[{cycle}] No live body for '{target}' -- spawning a scout.")
-        r = player_cli.spawn("scout", client=client, target=target, force=True)
+        r = player_cli.spawn("scout", client=client, target=target)
         _log(log_path, {"cycle": cycle, "event": "auto-spawn", "order": r["order"]})
         return
 
     if cycle % survey_every == 0:
-        player_cli.survey(client=client, target=target, force=True)
+        player_cli.survey(client=client, target=target)
         _log(log_path, {"cycle": cycle, "event": "survey-issued"})
         print(f"[{cycle}] Survey issued -- will act on it next cycle once it lands.")
         return
@@ -262,9 +262,9 @@ def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
         return
 
     if name == "goto":
-        r = player_cli.goto(int(args["x"]), int(args["y"]), client=client, target=target, force=True)
+        r = player_cli.goto(int(args["x"]), int(args["y"]), client=client, target=target)
     elif name == "stop":
-        r = player_cli.stop(client=client, target=target, force=True)
+        r = player_cli.stop(client=client, target=target)
     else:
         _log(log_path, {"cycle": cycle, "event": "decision", "action": name, "args": args})
         print(f"[{cycle}] Waiting.")
@@ -293,17 +293,33 @@ def main() -> int:
     # case of exactly one POST per cycle. A persistent 429/transport issue
     # could otherwise burn through the daily quota far faster than a naive
     # per-cycle estimate would suggest.
-    posts_per_day = (86400 / args.interval) * WORST_CASE_POSTS_PER_CYCLE
-    if posts_per_day > POST_DAILY_CAP * POST_SAFETY_MARGIN:
-        max_interval = 86400 * WORST_CASE_POSTS_PER_CYCLE / (POST_DAILY_CAP * POST_SAFETY_MARGIN)
-        print(
-            f"ERROR: --interval {args.interval}s could sustain up to ~{posts_per_day:.0f} POSTs/day "
-            f"in the worst case ({WORST_CASE_POSTS_PER_CYCLE} retries/cycle), "
-            f"over half the account's {POST_DAILY_CAP}/day cap (other issuers share this budget). "
-            f"Use --interval {max_interval:.0f} or higher.",
-            file=sys.stderr,
-        )
-        return 1
+    budget = POST_DAILY_CAP * POST_SAFETY_MARGIN
+    if args.cycles > 0:
+        # A bounded run's total worst-case POSTs is capped by --cycles
+        # itself, regardless of --interval -- projecting it to a full day
+        # (as the open-ended case below does) would wrongly refuse a short,
+        # safe test run just because its interval happens to be small.
+        total_posts = args.cycles * WORST_CASE_POSTS_PER_CYCLE
+        if total_posts > budget:
+            print(
+                f"ERROR: --cycles {args.cycles} could issue up to ~{total_posts:.0f} POSTs "
+                f"in the worst case ({WORST_CASE_POSTS_PER_CYCLE} retries/cycle), "
+                f"over half the account's {POST_DAILY_CAP}/day cap. Use fewer --cycles.",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        posts_per_day = (86400 / args.interval) * WORST_CASE_POSTS_PER_CYCLE
+        if posts_per_day > budget:
+            max_interval = 86400 * WORST_CASE_POSTS_PER_CYCLE / budget
+            print(
+                f"ERROR: --interval {args.interval}s could sustain up to ~{posts_per_day:.0f} POSTs/day "
+                f"in the worst case ({WORST_CASE_POSTS_PER_CYCLE} retries/cycle), "
+                f"over half the account's {POST_DAILY_CAP}/day cap (other issuers share this budget). "
+                f"Use --interval {max_interval:.0f} or higher.",
+                file=sys.stderr,
+            )
+            return 1
 
     client = player_cli.make_client(args.shard)
     cycle = 0

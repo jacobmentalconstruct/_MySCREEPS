@@ -6,6 +6,7 @@ Run: python tools/test_player_agent.py
 """
 from __future__ import annotations
 
+import inspect
 import sys
 from pathlib import Path
 
@@ -77,6 +78,27 @@ check("budget: the previous (buggy) 600s default would have failed this check",
 
 check("budget: a much longer interval has clear headroom",
       posts_per_day(3600) < budget)
+
+# A bounded --cycles run is checked against its own total, not a daily
+# projection -- a short test run with a short --interval must not be
+# refused just because that interval, run forever, would exceed budget.
+check("budget: a short bounded run's total worst-case cost fits well under budget",
+      (2 * pa.WORST_CASE_POSTS_PER_CYCLE) <= budget)
+check("budget: a short bounded run with a tiny interval would still have been "
+      "refused under the old daily-projection check",
+      posts_per_day(20) > budget)
+
+
+# -- run_cycle must respect the unresolved-order guard ---------------------
+# force=True here would silently overwrite an order the engine hasn't
+# resolved yet -- a decision getting clobbered rather than cleanly
+# superseding a resolved one. Found live: issuing force=True everywhere
+# meant a goto in flight could be wiped by the next cycle's survey before
+# the engine ever saw it.
+
+source = inspect.getsource(pa.run_cycle)
+check("run_cycle: never bypasses the unresolved-order guard with force=True",
+      "force=True" not in source, "found force=True in run_cycle's source")
 
 
 print(f"\n{passed} passed, {failed} failed.\n")
