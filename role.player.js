@@ -319,6 +319,8 @@ module.exports = {
         }
         if (mem.creep !== creep.name) return;
 
+        playerBody.recordRoomSighting(creep.room);
+
         const task = mem.task;
         if (task) {
             executeTask(mem, creep, task);

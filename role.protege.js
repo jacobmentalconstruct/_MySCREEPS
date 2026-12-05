@@ -10,7 +10,11 @@
  * stall/deadline detection and a recorded outcome (mem.last), the same shape
  * role.player.js uses — needed so an outside caller (tools/player_agent.py)
  * can learn a destination's real engine-determined outcome instead of
- * guessing from a single moveTo return code.
+ * guessing from a single moveTo return code. follow is a continuous mode
+ * (no outcome, no deadline) that tracks the player body's live position;
+ * within the player's room and within LEASH_RADIUS of it, it wanders to
+ * unvisited points of interest from Memory.roomAtlas (lib.playerBody's
+ * recordRoomSighting) instead of beelining to the exact tile.
  */
 const playerBody = require('lib.playerBody');
 
@@ -72,6 +76,9 @@ function doGoto(x, y) {
     if (!can(creep, 'goto')) {
         return { accepted: false, reason: 'no-bodypart', message: 'This body has no MOVE part.' };
     }
+    // goto and follow are exclusive modes -- starting one always replaces
+    // the other, same as a goto replacing an in-flight goto.
+    mem.follow = null;
     if (mem.task) {
         finish(mem, 'failed', 'superseded');
     }
@@ -92,9 +99,36 @@ function doGoto(x, y) {
     return { accepted: true, taskId: mem.task.id, message: `Heading to (${x},${y})` };
 }
 
+// 'follow' is a continuous mode, not a bounded task -- it has no deadline
+// and no completion state, because there is no fixed destination to
+// arrive at: it persists until stop, a new goto, or a new follow order
+// replaces it. mem.last is never touched by it, so it leaves no false
+// "outcome" for tools/protege_knowledge.py to tally against a coordinate.
+function doFollow() {
+    const mem = store();
+    const creep = Game.creeps[mem.creep];
+    if (!creep) {
+        return { accepted: false, reason: 'no-body', message: 'No protege body. Spawn one with pSpawn-style spawn order.' };
+    }
+    if (!can(creep, 'goto')) {
+        return { accepted: false, reason: 'no-bodypart', message: 'This body has no MOVE part.' };
+    }
+    if (mem.task) {
+        finish(mem, 'failed', 'superseded');
+    }
+    mem.follow = { active: true, visited: [] };
+    return { accepted: true, message: 'Following the player.' };
+}
+
 function doStop() {
     const mem = store();
-    if (!mem.task) return { accepted: false, reason: 'no-task', message: 'Not moving.' };
+    const wasFollowing = !!(mem.follow && mem.follow.active);
+    mem.follow = null;
+    if (!mem.task) {
+        return wasFollowing
+            ? { accepted: true, message: 'Stopped following.' }
+            : { accepted: false, reason: 'no-task', message: 'Not moving.' };
+    }
     finish(mem, 'failed', 'cancelled');
     return { accepted: true, message: 'Stopped.' };
 }
@@ -132,6 +166,7 @@ function reconcileOrder(mem) {
     let result;
     switch (order.type) {
         case 'goto': result = doGoto(order.x, order.y); break;
+        case 'follow': result = doFollow(); break;
         case 'stop': result = doStop(); break;
         case 'survey': result = doSurvey(); break;
         case 'spawn': result = doSpawn(order.playerType); break;
@@ -177,6 +212,83 @@ function executeTask(mem, creep, task) {
     }
 }
 
+// How far from the mentor's live position a wander target is allowed to
+// be -- a leash, not a free roam. Chosen as a starting point, not tuned:
+// large enough to reach a room's own sources, small enough that "lost
+// track of the mentor" can never happen as a side effect of wandering.
+const LEASH_RADIUS = 10;
+
+function chebyshev(x1, y1, x2, y2) {
+    return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2));
+}
+
+// Picks the nearest not-yet-visited point of interest from the room atlas
+// that is also within the leash of the mentor's current position -- a POI
+// outside the leash is never a candidate, so wandering can never pull the
+// protege away from the mentor by itself. 'visited' is per follow-session
+// (role.protege.js resets it on a fresh follow order or a room change),
+// not a permanent memory -- the point is to look around once per visit,
+// not to never revisit a source again.
+function nearestUnvisitedPOI(atlas, visited, mentorPos, creepPos) {
+    if (!atlas) return null;
+    const candidates = [];
+    (atlas.sources || []).forEach((s) => candidates.push({ id: `s:${s.id}`, x: s.x, y: s.y }));
+    if (atlas.mineral) candidates.push({ id: `m:${atlas.mineral.id}`, x: atlas.mineral.x, y: atlas.mineral.y });
+    if (atlas.controller) candidates.push({ id: 'c', x: atlas.controller.x, y: atlas.controller.y });
+
+    const inLeash = candidates.filter((c) =>
+        visited.indexOf(c.id) === -1 && chebyshev(c.x, c.y, mentorPos.x, mentorPos.y) <= LEASH_RADIUS);
+    if (inLeash.length === 0) return null;
+
+    inLeash.sort((a, b) => chebyshev(a.x, a.y, creepPos.x, creepPos.y) - chebyshev(b.x, b.y, creepPos.x, creepPos.y));
+    return inLeash[0];
+}
+
+// The mentor's body may be missing for a tick or two between its own
+// spawn/suicide cycles -- that is not a following failure, just nothing to
+// follow yet, so it is a silent skip, not a recorded outcome. Within the
+// mentor's room and within leash range, it wanders to an unvisited point
+// of interest from the room atlas instead of beelining to the mentor's
+// exact tile -- that beeline remains the fallback once nothing is left to
+// investigate, or the moment the leash would otherwise be exceeded.
+function followTarget(creep, mem) {
+    const mentorMem = Memory.player;
+    const target = mentorMem && mentorMem.creep && Game.creeps[mentorMem.creep];
+    if (!target) return;
+
+    if (creep.pos.roomName !== target.pos.roomName) {
+        mem.follow.visited = []; // left the mentor's room -- nothing here was "visited" there
+        if (chebyshev(creep.pos.x, creep.pos.y, target.pos.x, target.pos.y) > 1) {
+            creep.moveTo(target.pos.x, target.pos.y);
+        }
+        return;
+    }
+
+    playerBody.recordRoomSighting(creep.room);
+
+    if (chebyshev(creep.pos.x, creep.pos.y, target.pos.x, target.pos.y) > LEASH_RADIUS) {
+        creep.moveTo(target.pos.x, target.pos.y); // strayed too far -- the leash always wins
+        return;
+    }
+
+    const atlas = Memory.roomAtlas && Memory.roomAtlas[creep.room.name];
+    const poi = nearestUnvisitedPOI(atlas, mem.follow.visited || [], target.pos, creep.pos);
+
+    if (!poi) {
+        if (chebyshev(creep.pos.x, creep.pos.y, target.pos.x, target.pos.y) > 1) {
+            creep.moveTo(target.pos.x, target.pos.y);
+        }
+        return;
+    }
+
+    if (chebyshev(creep.pos.x, creep.pos.y, poi.x, poi.y) <= 1) {
+        mem.follow.visited = mem.follow.visited || [];
+        mem.follow.visited.push(poi.id);
+        return;
+    }
+    creep.moveTo(poi.x, poi.y);
+}
+
 module.exports = {
     tick() {
         const mem = store();
@@ -198,6 +310,10 @@ module.exports = {
         }
         if (mem.creep !== creep.name) return;
 
+        if (mem.follow && mem.follow.active) {
+            followTarget(creep, mem);
+            return;
+        }
         if (!mem.task) return;
         executeTask(mem, creep, mem.task);
     }

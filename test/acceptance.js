@@ -186,7 +186,7 @@ section('A2 — controller dispatch isolation (real main.loop(), zero production
         name: 'player_1',
         memory: { role: 'player' },
         pos: { x: 20, y: 20 },
-        room: { name: 'W23S24' }
+        room: { name: 'W23S24', find: () => [], controller: null }
     }, touched, moveCalls);
 
     global.Game.creeps = { player_1: playerCreep };
@@ -223,7 +223,7 @@ section('A2 — controller dispatch isolation (real main.loop(), zero production
             name: 'mystery_1',
             memory: { role: 'whoKnows', working: false },
             pos: { x: 5, y: 5 },
-            room: { name: 'W23S24' },
+            room: { name: 'W23S24', find: () => [], controller: null },
             store: { energy: 0, getFreeCapacity: () => 50 }
         }, touched2, [])
     };
@@ -246,7 +246,7 @@ section('Task lifecycle — role.player (real executor, no live engine)');
         return {
             name: 'player_1',
             pos: { x, y },
-            room: { name: 'W23S24' },
+            room: { name: 'W23S24', find: () => [], controller: null },
             getActiveBodyparts: (t) => (t === MOVE ? 1 : 0),
             moveTo: (target) => { moveLog.push({ x: target.x, y: target.y }); return OK; }
         };
@@ -351,7 +351,7 @@ section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)
         return Object.assign({
             name: 'player_1',
             pos: { x, y },
-            room: { name: 'W23S24', lookForAt: () => [] },
+            room: { name: 'W23S24', lookForAt: () => [], find: () => [], controller: null },
             getActiveBodyparts: (t) => (t === MOVE ? 1 : 0),
             moveTo: (target) => { moveLog.push({ x: target.x, y: target.y }); return OK; }
         }, opts || {});
@@ -1102,16 +1102,87 @@ section('sys.roads — placeTowers / placeRamparts (real placement logic)');
 }
 
 // ===========================================================================
+section('lib.playerBody — recordRoomSighting (room atlas, real engine state)');
+// ===========================================================================
+{
+    const playerBody = require('lib.playerBody');
+
+    // -- A first sighting records what's actually there ---------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const source = { id: 'src1', pos: { x: 10, y: 10 } };
+        const mineral = { id: 'min1', pos: { x: 40, y: 40 }, mineralType: 'O' };
+        const controller = { pos: { x: 25, y: 25 }, my: false, level: 2, reservation: { username: 'someone' } };
+        const room = {
+            name: 'ATLAS_ROOM_1',
+            find: (t) => (t === FIND_SOURCES ? [source] : (t === FIND_MINERALS ? [mineral] : [])),
+            controller: controller
+        };
+
+        playerBody.recordRoomSighting(room);
+        const entry = global.Memory.roomAtlas.ATLAS_ROOM_1;
+        assert('recordRoomSighting: sources are recorded with position',
+            entry.sources.length === 1 && entry.sources[0].id === 'src1' && entry.sources[0].x === 10);
+        assert('recordRoomSighting: a mineral is recorded with its type',
+            entry.mineral.id === 'min1' && entry.mineral.mineralType === 'O');
+        assert('recordRoomSighting: a foreign reserved controller is recorded as such, not ownership assumed',
+            entry.controller.my === false && entry.controller.level === 2 && entry.controller.reservedBy === 'someone');
+        assert('recordRoomSighting: lastSeen is the tick of the sighting',
+            entry.lastSeen === shim.tick());
+    }
+
+    // -- A room with nothing in it is still a recorded (empty) sighting -----
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const room = { name: 'ATLAS_ROOM_EMPTY', find: () => [], controller: null };
+        playerBody.recordRoomSighting(room);
+        const entry = global.Memory.roomAtlas.ATLAS_ROOM_EMPTY;
+        assert('recordRoomSighting: an empty room still produces an entry, not nothing',
+            entry.sources.length === 0 && entry.mineral === null && entry.controller === null);
+    }
+
+    // -- Re-sighting within the refresh window is a cheap no-op -------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        let findCalls = 0;
+        const room = { name: 'ATLAS_ROOM_2', find: () => { findCalls++; return []; }, controller: null };
+
+        playerBody.recordRoomSighting(room);
+        const firstSeenAt = global.Memory.roomAtlas.ATLAS_ROOM_2.lastSeen;
+        const findCallsAfterFirst = findCalls;
+
+        shim.nextTick();
+        playerBody.recordRoomSighting(room);
+        assert('recordRoomSighting: a sighting well within the refresh window costs no room.find() calls',
+            findCalls === findCallsAfterFirst && global.Memory.roomAtlas.ATLAS_ROOM_2.lastSeen === firstSeenAt);
+    }
+}
+
+// ===========================================================================
 section('role.protege — independent second body (real order bridge, no live engine)');
 // ===========================================================================
 {
     const roleProtege = require('role.protege');
 
+    function posWithRange(x, y, roomName) {
+        return {
+            x: x, y: y, roomName: roomName || 'W1N1',
+            inRangeTo(other, range) {
+                return this.roomName === other.roomName &&
+                    Math.max(Math.abs(this.x - other.x), Math.abs(this.y - other.y)) <= range;
+            }
+        };
+    }
+
     function protegeCreep(name, x, y, opts) {
         opts = opts || {};
         return Object.assign({
             name: name,
-            pos: { x, y },
+            pos: posWithRange(x, y, opts.room ? opts.room.name : undefined),
+            room: { name: 'W1N1', find: () => [], controller: null },
             body: [{ type: MOVE }],
             store: Object.create({ getCapacity: () => 0 }),
             moveTo: () => OK,
@@ -1292,6 +1363,188 @@ section('role.protege — independent second body (real order bridge, no live en
         const entry = global.Memory.protege.history.find((h) => h.name === 'protege_5');
         assert('protege: tick() closes the history entry once the body is gone',
             entry.diedAt === shim.tick());
+    }
+
+    // -- follow: a continuous mode, not a bounded task ----------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        let moveCalls = [];
+        const creep = protegeCreep('protege_9', 5, 5, {
+            moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
+        });
+        global.Game.creeps = {
+            protege_9: creep,
+            mentor_1: { name: 'mentor_1', pos: posWithRange(20, 20) }
+        };
+        global.Memory.protege = { creep: 'protege_9', task: null, last: null, seq: 0 };
+        global.Memory.player = { creep: 'mentor_1' };
+
+        global.Memory.protege.order = { id: 'pg-9', type: 'follow' };
+        roleProtege.tick();
+        roleProtege.run(creep);
+        assert('follow: a follow order moves toward the mentor\'s current position',
+            moveCalls.length === 1 && moveCalls[0].x === 20 && moveCalls[0].y === 20);
+
+        creep.pos = posWithRange(19, 20);
+        roleProtege.run(creep);
+        assert('follow: already within 1 tile of the mentor stops submitting moveTo',
+            moveCalls.length === 1);
+
+        assert('follow: mem.last is never touched by a continuous follow',
+            global.Memory.protege.last === null);
+    }
+
+    // -- follow: no mentor body yet is a silent skip, not a failure ---------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        let moveCalls = 0;
+        const creep = protegeCreep('protege_10', 5, 5, { moveTo: () => { moveCalls++; return OK; } });
+        global.Game.creeps = { protege_10: creep };
+        global.Memory.protege = { creep: 'protege_10', task: null, last: null, seq: 0 };
+        global.Memory.player = { creep: '' }; // no mentor body right now
+
+        global.Memory.protege.order = { id: 'pg-10', type: 'follow' };
+        roleProtege.tick();
+        roleProtege.run(creep);
+        assert('follow: a missing mentor body is skipped, not recorded as any kind of failure',
+            moveCalls === 0 && global.Memory.protege.last === null);
+    }
+
+    // -- goto and follow are exclusive: each replaces the other -------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const creep = protegeCreep('protege_11', 5, 5, { moveTo: () => OK });
+        global.Game.creeps = {
+            protege_11: creep,
+            mentor_2: { name: 'mentor_2', pos: posWithRange(20, 20) }
+        };
+        global.Memory.protege = { creep: 'protege_11', task: null, last: null, seq: 0 };
+        global.Memory.player = { creep: 'mentor_2' };
+
+        global.Memory.protege.order = { id: 'pg-11', type: 'follow' };
+        roleProtege.tick();
+        assert('goto/follow: a follow order is active after being issued',
+            global.Memory.protege.follow && global.Memory.protege.follow.active === true);
+
+        global.Memory.protege.order = { id: 'pg-12', type: 'goto', x: 1, y: 1 };
+        roleProtege.tick();
+        assert('goto/follow: a goto order cancels an active follow',
+            global.Memory.protege.follow === null && global.Memory.protege.task !== null);
+
+        global.Memory.protege.order = { id: 'pg-13', type: 'follow' };
+        roleProtege.tick();
+        assert('goto/follow: a follow order cancels an active goto task as superseded',
+            global.Memory.protege.task === null &&
+            global.Memory.protege.last.state === 'failed' && global.Memory.protege.last.reason === 'superseded');
+    }
+
+    // -- stop cancels follow too, not just a goto task -----------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const creep = protegeCreep('protege_12', 5, 5, { moveTo: () => OK });
+        global.Game.creeps = {
+            protege_12: creep,
+            mentor_3: { name: 'mentor_3', pos: posWithRange(20, 20) }
+        };
+        global.Memory.protege = { creep: 'protege_12', task: null, last: null, seq: 0 };
+        global.Memory.player = { creep: 'mentor_3' };
+
+        global.Memory.protege.order = { id: 'pg-14', type: 'follow' };
+        roleProtege.tick();
+        global.Memory.protege.order = { id: 'pg-15', type: 'stop' };
+        roleProtege.tick();
+        assert('stop: cancels an active follow, reported accepted',
+            global.Memory.protege.follow === null &&
+            global.Memory.protege.orderResult.id === 'pg-15' && global.Memory.protege.orderResult.accepted === true);
+    }
+
+    // -- wander: an unvisited point of interest is investigated first -------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.roomAtlas = undefined;
+        let moveCalls = [];
+        // Far enough from the creep's start that reaching it takes a real
+        // moveTo, but still within LEASH_RADIUS of the mentor.
+        const source = { id: 'wsrc1', pos: { x: 10, y: 5 } };
+        const room = { name: 'W1N1', find: (t) => (t === FIND_SOURCES ? [source] : []), controller: null };
+        const creep = protegeCreep('protege_13', 5, 5, {
+            room: room,
+            moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
+        });
+        global.Game.creeps = {
+            protege_13: creep,
+            mentor_4: { name: 'mentor_4', pos: posWithRange(8, 5, 'W1N1') }
+        };
+        global.Memory.protege = { creep: 'protege_13', task: null, last: null, seq: 0, follow: { active: true, visited: [] } };
+        global.Memory.player = { creep: 'mentor_4' };
+
+        roleProtege.run(creep);
+        assert('wander: with an unvisited source nearby, it heads there instead of straight to the mentor',
+            moveCalls.length === 1 && moveCalls[0].x === 10 && moveCalls[0].y === 5,
+            JSON.stringify(moveCalls));
+
+        creep.pos = posWithRange(10, 5, 'W1N1'); // arrived at the source
+        roleProtege.run(creep);
+        assert('wander: arriving at the source marks it visited without moving further',
+            moveCalls.length === 1 && global.Memory.protege.follow.visited.indexOf('s:wsrc1') !== -1);
+
+        roleProtege.run(creep);
+        assert('wander: with nothing left unvisited, it falls back to heading toward the mentor',
+            moveCalls.length === 2 && moveCalls[1].x === 8 && moveCalls[1].y === 5);
+    }
+
+    // -- wander: the leash always wins over an unvisited POI -----------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.roomAtlas = undefined;
+        let moveCalls = [];
+        const farSource = { id: 'farsrc', pos: { x: 2, y: 2 } };
+        const room = { name: 'W1N1', find: (t) => (t === FIND_SOURCES ? [farSource] : []), controller: null };
+        const creep = protegeCreep('protege_14', 25, 25, {
+            room: room,
+            moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
+        });
+        global.Game.creeps = {
+            protege_14: creep,
+            // 15 tiles from the creep -- beyond LEASH_RADIUS (10) from the far source too
+            mentor_5: { name: 'mentor_5', pos: posWithRange(25, 10, 'W1N1') }
+        };
+        global.Memory.protege = { creep: 'protege_14', task: null, last: null, seq: 0, follow: { active: true, visited: [] } };
+        global.Memory.player = { creep: 'mentor_5' };
+
+        roleProtege.run(creep);
+        assert('wander: exceeding the leash heads straight back to the mentor, ignoring any POI',
+            moveCalls.length === 1 && moveCalls[0].x === 25 && moveCalls[0].y === 10);
+    }
+
+    // -- wander: leaving the mentor's room resets what was "visited" there --
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.roomAtlas = undefined;
+        const creep = protegeCreep('protege_15', 5, 5, {
+            room: { name: 'ROOM_A', find: () => [], controller: null },
+            moveTo: () => OK
+        });
+        global.Game.creeps = {
+            protege_15: creep,
+            mentor_6: { name: 'mentor_6', pos: posWithRange(8, 5, 'ROOM_B') }
+        };
+        global.Memory.protege = {
+            creep: 'protege_15', task: null, last: null, seq: 0,
+            follow: { active: true, visited: ['s:stale-from-room-a'] }
+        };
+        global.Memory.player = { creep: 'mentor_6' };
+
+        roleProtege.run(creep);
+        assert('wander: crossing into the mentor\'s different room clears the stale visited list',
+            global.Memory.protege.follow.visited.length === 0);
     }
 
     // -- Not counted as colony workforce, same as role.player ---------------

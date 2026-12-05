@@ -15,6 +15,7 @@ Usage:
     python tools/player_cli.py goto 20 20
     python tools/player_cli.py goto 20 20 --ignore-creeps
     python tools/player_cli.py stop
+    python tools/player_cli.py --target protege follow
     python tools/player_cli.py survey
     python tools/player_cli.py survey-data
     python tools/player_cli.py trace-start --capacity 50
@@ -108,6 +109,23 @@ def stop(force: bool = False, shard: str = "shard1",
     order = {
         "id": _new_order_id(issued_by),
         "type": "stop",
+        "issuedBy": issued_by,
+        "issuedAt": int(time.time() * 1000),
+    }
+    return _issue_order(client, order, force, target)
+
+
+def follow(force: bool = False, shard: str = "shard1", client: ScreepsClient | None = None,
+           issued_by: str = ISSUED_BY, target: str = "protege") -> dict[str, Any]:
+    """Only meaningful for 'protege' (role.protege.js is the only role that
+    answers a follow order) -- continuously tracks Memory.player's live
+    creep position every tick, no further orders needed, until stop() or a
+    new goto/follow replaces it.
+    """
+    client = client or make_client(shard)
+    order = {
+        "id": _new_order_id(issued_by),
+        "type": "follow",
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
@@ -268,6 +286,8 @@ def _print_status(mem: dict[str, Any]) -> None:
     if task:
         print(f"Task: {task.get('id')} {task.get('type')} -> "
               f"({task.get('x')},{task.get('y')})  state: {task.get('state')}")
+    elif (mem.get("follow") or {}).get("active"):
+        print("Task: following the player")
     else:
         print("Task: none active")
     if last:
@@ -299,6 +319,7 @@ def main() -> int:
     p_goto.add_argument("--ignore-creeps", action="store_true")
 
     sub.add_parser("stop")
+    sub.add_parser("follow")
 
     p_trace_start = sub.add_parser("trace-start")
     p_trace_start.add_argument("--capacity", type=int, default=None)
@@ -330,6 +351,9 @@ def main() -> int:
         elif args.command == "stop":
             r = stop(args.force, client=client, target=args.target)
             print(f"Order sent: {r['order']['id']} stop")
+        elif args.command == "follow":
+            r = follow(args.force, client=client, target=args.target)
+            print(f"Order sent: {r['order']['id']} follow")
         elif args.command == "trace-start":
             r = trace_start(args.capacity, args.force, client=client)
             print(f"Order sent: {r['order']['id']} trace_start")

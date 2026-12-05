@@ -89,6 +89,48 @@ function survey(creep, allies) {
     };
 }
 
+// How often a room's atlas entry is worth refreshing. Visibility data
+// (sources, mineral, controller ownership) changes slowly -- re-running
+// room.find() every tick a body happens to stand there would be pure waste.
+const ROOM_ATLAS_REFRESH = 100;
+
+/**
+ * Records what a room actually contains -- sources, mineral, controller
+ * ownership -- the moment a body is physically present to see it. This is
+ * intel the colony cannot get any other way: Game.rooms/room.find() only
+ * returns real data for a room something of yours currently occupies: a
+ * neighboring or enemy room is otherwise a blank the colony has never
+ * mapped. Memory.roomAtlas is shared across every role that calls this
+ * (role.player, role.protege), so either body's presence extends it.
+ * Throttled per room, not per call, so a body idling in one room costs
+ * one room.find() burst every ROOM_ATLAS_REFRESH ticks, not one per tick.
+ */
+function recordRoomSighting(room) {
+    if (!Memory.roomAtlas) Memory.roomAtlas = {};
+    const existing = Memory.roomAtlas[room.name];
+    if (existing && Game.time - existing.lastSeen < ROOM_ATLAS_REFRESH) return;
+
+    const sources = room.find(FIND_SOURCES).map((s) => ({ id: s.id, x: s.pos.x, y: s.pos.y }));
+    const minerals = room.find(FIND_MINERALS);
+    const mineral = minerals.length ?
+        { id: minerals[0].id, x: minerals[0].pos.x, y: minerals[0].pos.y, mineralType: minerals[0].mineralType } :
+        null;
+    const controller = room.controller ? {
+        x: room.controller.pos.x,
+        y: room.controller.pos.y,
+        my: room.controller.my === true,
+        level: room.controller.level || 0,
+        reservedBy: (room.controller.reservation && room.controller.reservation.username) || null
+    } : null;
+
+    Memory.roomAtlas[room.name] = {
+        lastSeen: Game.time,
+        sources: sources,
+        mineral: mineral,
+        controller: controller
+    };
+}
+
 /**
  * Spawns a new body from a named template under the given role, and logs
  * it to mem.history. Does not touch the caller's "which creep is active"
@@ -143,4 +185,4 @@ function closeHistory(mem, deadName) {
     if (open) open.diedAt = Game.time;
 }
 
-module.exports = { BODY_TEMPLATES, survey, spawnBody, suicideBody, closeHistory };
+module.exports = { BODY_TEMPLATES, survey, spawnBody, suicideBody, closeHistory, recordRoomSighting };

@@ -62,7 +62,7 @@ MAX_CONSECUTIVE_FAILURES = 5
 # Coordinates outside the room grid, or a malformed decision, are rejected
 # before any POST is issued -- a model-generated action is untrusted input.
 ROOM_MIN, ROOM_MAX = 0, 49
-KNOWN_ACTIONS = {"goto", "stop", "wait"}
+KNOWN_ACTIONS = {"goto", "stop", "wait", "follow"}
 
 TOOLS = [
     {
@@ -84,7 +84,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "stop",
-            "description": "Cancel current movement and hold position.",
+            "description": "Cancel current movement and hold position (also cancels following).",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -93,6 +93,16 @@ TOOLS = [
         "function": {
             "name": "wait",
             "description": "Do nothing this cycle -- keep observing.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "follow",
+            "description": "Continuously move toward your mentor's current position, tick after "
+                            "tick, until you stop() or choose a different action. Use this when you "
+                            "want to stay close to your mentor rather than explore on your own.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -303,6 +313,8 @@ def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
         r = player_cli.goto(int(args["x"]), int(args["y"]), client=client, target=target)
     elif name == "stop":
         r = player_cli.stop(client=client, target=target)
+    elif name == "follow":
+        r = player_cli.follow(client=client, target=target)
     else:
         _log(log_path, {"cycle": cycle, "event": "decision", "action": name, "args": args, "promptChars": prompt_chars})
         print(f"[{cycle}] Waiting.")
