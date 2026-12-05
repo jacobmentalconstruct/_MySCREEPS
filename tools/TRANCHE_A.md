@@ -1,7 +1,9 @@
 # Tranche A — An Observed, Individually Controlled Movement Task
 
 **Kind:** Implementation
-**Lifecycle:** Declared, pending authorization
+**Lifecycle:** Authorized and implemented. See "Verification status" below —
+implementation completion, deterministic verification and live acceptance are
+three different claims, and this document is where they are kept distinct.
 **Relates to:** `tools/PLAY_MODEL.md` §3 (task semantics), `tools/AVATAR_AUDIT.md`
 §5 (hazards H1–H3)
 
@@ -281,16 +283,30 @@ PowerShell:  $env:NODE_PATH = "."; node test/acceptance.js
 bash:        NODE_PATH=. node test/acceptance.js
 ```
 
-27 assertions, exit 0 iff all pass; a failing assertion produces exit 1.
-Covers: workforce classification; **A9** — H2 and H3 consumer paths, both
+44 assertions, exit 0 iff all pass; a failing assertion produces exit 1.
+Covers: workforce classification; **A9** — H2 and H3 consumer paths, each
 with a negative control; **A2** — dispatch isolation, driving the real
 `main.loop()` with a property-recording creep, with a positive control;
 invalid task parameters; **A4** — already-satisfied objective; **A7** —
 cancellation; **A8** (fixture variant only) — body loss while a task is
-active. Two safeguards guard the suite's own fixtures: the
-per-room-name epoch cache (a case that doesn't advance `Game.time` silently
-inherits the prior case's answer) and fixture realism (an empty `FIND_SOURCES`
-changes a real spawner decision, not just a number).
+active.
+
+The observer's own lifecycle is exercised separately against the real
+`role.player` executor: an active task sampled every tick with a stable task
+identity; a stalled task producing exactly one terminal `blocked` sample;
+`pStop()` alone — with no intervening `run()` — producing a cancellation
+sample, which is the exact regression this section exists to pin down (see
+the closure-pass history for this file); post-cancellation quiescence
+samples that submit nothing; the trace closing itself once the
+post-terminal window elapses and refusing further samples after; body loss
+during an active task; capacity truncation with an accurate discarded
+count; an oversized capacity request clamped to the ceiling; and both the
+never-started and stopped-mid-session disabled paths.
+
+Two safeguards guard the suite's own fixtures: the per-room-name epoch cache
+(a case that doesn't advance `Game.time` silently inherits the prior case's
+answer) and fixture realism (an empty `FIND_SOURCES` changes a real spawner
+decision, not just a number).
 
 This establishes that the production *decision* code is correct. It does not
 and cannot establish that `creep.moveTo()` produces real displacement in the
@@ -337,22 +353,30 @@ time, which this cannot reproduce outside the engine):
 Serialized trace: ~410 bytes/sample observed; ~80 KiB extrapolated at the
 200-sample default capacity, against the account's ~2 MB Memory budget.
 
-For the authoritative figure, measure in the game console:
+For the authoritative figure, measure ordinary dispatch rather than invoking
+the player controller again outside it — an extra call submits a second,
+unintended movement intent on top of whatever `main.loop()` already did that
+tick, which both corrupts the measurement and the task state. Instead, read
+`Game.cpu.getUsed()` once per tick, from the console, at the point console
+commands execute — after that tick's `main.loop()` has already run:
 
 ```js
+// Tick N, tracing off:
 pTraceStop();
-let a = Game.cpu.getUsed();
-require('role.player').run(Game.creeps[Memory.player.creep]);
-console.log('disabled:', Game.cpu.getUsed() - a);
+console.log('cpu this tick:', Game.cpu.getUsed());
 
+// Tick N+1, tracing on:
 pTraceStart();
-a = Game.cpu.getUsed();
-require('role.player').run(Game.creeps[Memory.player.creep]);
-console.log('active:', Game.cpu.getUsed() - a);
+console.log('cpu this tick:', Game.cpu.getUsed());
 ```
 
-Not yet run against the live account. The Node figures bound the order of
-magnitude; they are not a substitute for this.
+This is a total-tick figure, not an isolated player cost, so every other
+system's variance (spawning, towers, hauling) is mixed into both readings.
+At the sub-microsecond scale the Node proxy suggests for the observer, that
+variance will likely dominate the signal — average over many ticks each way,
+and treat a clean delta as unlikely rather than expected. Not yet run against
+the live account. The Node figures bound the order of magnitude; they are not
+a substitute for this.
 
 ## Authorization gate
 

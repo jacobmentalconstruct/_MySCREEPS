@@ -136,6 +136,26 @@ section('H3 — sys.spawner pioneer fallback (real spawnCreep arguments)');
     assert('H3: the attempted body is the 200-energy bootstrap body',
         attempted !== null && attempted.body.join(',') === [WORK, CARRY, MOVE].join(','),
         `got ${attempted && attempted.body.join(',')}`);
+
+    // Negative control: a colony creep alive must NOT trigger the pioneer
+    // bootstrap fallback, which is gated on creeps.length === 0 after the
+    // same colony-only filter H2's control exercises. Same room, same
+    // energy; only the population differs.
+    global.Game.creeps = { miner_1: { name: 'miner_1', memory: { role: 'miner' } } };
+    let attemptedControl = null;
+    const spawnControl = {
+        spawning: null,
+        room: room,
+        spawnCreep(body, name, opts) {
+            attemptedControl = { body: body.slice(), role: opts.memory.role };
+            return OK;
+        }
+    };
+    sysSpawner.run(spawnControl);
+
+    assert('H3 control: a colony creep alive does not trigger the pioneer fallback',
+        attemptedControl === null || attemptedControl.role !== 'pioneer',
+        `got ${JSON.stringify(attemptedControl)}`);
 }
 
 // ===========================================================================
@@ -297,6 +317,222 @@ section('Task lifecycle — role.player (real executor, no live engine)');
         assert('body-loss: an active task is reconciled to failed/body-lost',
             mem.task === null && mem.last.state === 'failed' && mem.last.reason === 'body-lost',
             `got ${JSON.stringify(mem.last)}`);
+    }
+}
+
+// ===========================================================================
+section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)');
+// ===========================================================================
+{
+    const rolePlayer = require('role.player');
+
+    // role.player.js's PATIENCE and POST_TERMINAL_WINDOW are not exported —
+    // intentionally, they are an internal tuning value, not part of the
+    // module's contract. These mirror their current values (10 and 5) so the
+    // loop counts below land exactly on the boundary being tested. If those
+    // constants change, these probes must be updated to match.
+    const PATIENCE_PROBE = 10;
+    const POST_TERMINAL_WINDOW_PROBE = 3; // ticks still needed to CLOSE the
+    // window, given the cancellation scenario below already advances it by 2
+    // before this constant is used.
+
+    function freshCreep(x, y, moveLog, opts) {
+        return Object.assign({
+            name: 'player_1',
+            pos: { x, y },
+            room: { name: 'W23S24', lookForAt: () => [] },
+            getActiveBodyparts: (t) => (t === MOVE ? 1 : 0),
+            moveTo: (target) => { moveLog.push({ x: target.x, y: target.y }); return OK; }
+        }, opts || {});
+    }
+
+    function parse() { return JSON.parse(global.pTrace()); }
+
+    // -- Active task samples ------------------------------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pTraceStart();
+        global.pGoto(40, 40);
+        shim.nextTick(); rolePlayer.run(creep);
+        shim.nextTick(); rolePlayer.run(creep);
+
+        const t = parse();
+        assert('observer: an active task produces one sample per tick',
+            t.retainedCount === 2 && t.samples.every((s) => s.state === 'active'),
+            `got ${JSON.stringify(t.samples.map((s) => s.state))}`);
+        assert('observer: active samples carry a stable task id',
+            t.samples[0].taskId === t.samples[1].taskId && typeof t.samples[0].taskId === 'string');
+    }
+
+    // -- Terminal blockage, R1's core regression -----------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        // Never displaces: an accepted-but-ineffective obstruction.
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pTraceStart();
+        global.pGoto(40, 40);
+        for (let i = 0; i < PATIENCE_PROBE; i++) {
+            shim.nextTick();
+            rolePlayer.run(creep);
+        }
+
+        const t = parse();
+        const terminal = t.samples.filter((s) => s.state === 'failed' && s.reason === 'blocked');
+        assert('observer: a stalled task produces exactly one terminal blocked sample',
+            terminal.length === 1, `got ${terminal.length} of ${t.retainedCount} samples`);
+    }
+
+    // -- Cancellation observation — the exact lifecycle bug reported ---------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pTraceStart();
+        global.pGoto(40, 40);
+        // pStop() called with NO intervening run() — before this fix, finish()
+        // cleared mem.task and nothing was ever sampled for the cancellation.
+        global.pStop();
+
+        const t = parse();
+        assert('observer: pStop() alone produces a cancellation sample',
+            t.retainedCount === 1 && t.samples[0].state === 'failed' && t.samples[0].reason === 'cancelled',
+            `got ${JSON.stringify(t.samples)}`);
+
+        // -- Post-cancellation samples over successive ticks -----------------
+        shim.nextTick(); rolePlayer.run(creep);
+        shim.nextTick(); rolePlayer.run(creep);
+
+        const t2 = parse();
+        assert('observer: cancellation is followed by post-terminal quiescence samples',
+            t2.retainedCount === 3 &&
+            t2.samples.slice(1).every((s) => s.quiescence === true && s.reason === 'cancelled'),
+            `got ${JSON.stringify(t2.samples)}`);
+        assert('observer: quiescence samples submit nothing',
+            t2.samples.slice(1).every((s) => s.engineResult === null));
+
+        // -- Trace termination -------------------------------------------------
+        for (let i = 0; i < POST_TERMINAL_WINDOW_PROBE; i++) {
+            shim.nextTick();
+            rolePlayer.run(creep);
+        }
+        const t3 = parse();
+        assert('observer: the trace closes itself once the post-terminal window elapses',
+            t3.active === false);
+
+        const countAtClose = t3.retainedCount;
+        shim.nextTick();
+        rolePlayer.run(creep);
+        const t4 = parse();
+        assert('observer: a closed trace accepts no further samples',
+            t4.retainedCount === countAtClose);
+    }
+
+    // -- Active-task body loss ------------------------------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pTraceStart();
+        global.pGoto(40, 40);
+        shim.nextTick();
+        rolePlayer.run(creep); // task becomes active, sampled
+
+        delete global.Game.creeps.player_1;
+        shim.nextTick();
+        rolePlayer.tick();
+
+        const t = parse();
+        const last = t.samples[t.samples.length - 1];
+        assert('observer: body loss during an active task is captured',
+            last.state === 'failed' && last.reason === 'body-lost' && last.engineResult === null,
+            `got ${JSON.stringify(last)}`);
+    }
+
+    // -- Capacity truncation ---------------------------------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pTraceStart(5);
+        global.pGoto(45, 45); // far enough that 8 ticks stay well inside the deadline
+        for (let i = 0; i < 8; i++) {
+            shim.nextTick();
+            rolePlayer.run(creep);
+        }
+
+        const t = parse();
+        assert('observer: retained count is capped at the requested capacity',
+            t.retainedCount === 5, `got ${t.retainedCount}`);
+        assert('observer: discarded count accounts for the overflow',
+            t.discardedCount === 3, `got ${t.discardedCount}`);
+        assert('observer: truncation is reported explicitly',
+            t.truncated === true);
+        assert('observer: firstRetainedTick advances with truncation',
+            t.firstRetainedTick === t.samples[0].tick);
+    }
+
+    // -- Capacity ceiling --------------------------------------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.player = { creep: '', task: null, last: null };
+        global.pTraceStart(999999);
+        const t = parse();
+        assert('observer: an oversized capacity request is clamped to the ceiling',
+            t.capacity === 200, `got ${t.capacity}`);
+    }
+
+    // -- Disabled observation ---------------------------------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        // Never started: no trace object exists at all.
+        global.pGoto(40, 40);
+        shim.nextTick();
+        rolePlayer.run(creep);
+        assert('observer: with no session ever started, pTrace reports no session',
+            /No trace session/.test(global.pTrace()));
+
+        // Started, then stopped: samples up to the stop are preserved; no more
+        // accumulate, but ordinary player operation is unaffected either way.
+        global.pTraceStart();
+        shim.nextTick(); rolePlayer.run(creep);
+        const beforeStop = parse().retainedCount;
+        global.pTraceStop();
+        shim.nextTick(); rolePlayer.run(creep);
+        shim.nextTick(); rolePlayer.run(creep);
+        const afterStop = parse().retainedCount;
+
+        assert('observer: stopping a session freezes the retained count',
+            afterStop === beforeStop, `before=${beforeStop} after=${afterStop}`);
     }
 }
 

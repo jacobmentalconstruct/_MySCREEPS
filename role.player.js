@@ -65,9 +65,13 @@ function finish(mem, state, reason) {
 // tick N is not evidence that movement happened at tick N — the consequence,
 // if any, shows up as a position change in the following sample.
 
-const DEFAULT_TRACE_CAPACITY = 200;
+const MAX_TRACE_CAPACITY = 200;
 const POST_TERMINAL_WINDOW = 5;
 
+// A sample's state is 'active' only while its task is still being pursued.
+// Any other state (re)starts the post-terminal countdown; an 'active' sample
+// always clears it, so a new task started right after a supersede or
+// cancellation does not inherit a stale countdown from the task it replaced.
 function pushSample(trace, sample) {
     trace.samples.push(sample);
     if (trace.firstRetainedTick === null) trace.firstRetainedTick = sample.tick;
@@ -79,7 +83,9 @@ function pushSample(trace, sample) {
         trace.firstRetainedTick = trace.samples[0].tick;
     }
 
-    if (sample.state !== 'active') {
+    if (sample.state === 'active') {
+        trace.terminalAt = null;
+    } else {
         if (trace.terminalAt === null) trace.terminalAt = sample.tick;
         if (sample.tick - trace.terminalAt >= POST_TERMINAL_WINDOW) {
             trace.active = false;
@@ -87,6 +93,9 @@ function pushSample(trace, sample) {
     }
 }
 
+// Records one tick of a task that is still active, or the single tick on
+// which it just ended (call this once, right after finish() — the state and
+// reason it reads come from the same task object finish() just updated).
 function recordSample(mem, creep, task) {
     const trace = mem.trace;
     if (!trace || !trace.active) return;
@@ -101,6 +110,7 @@ function recordSample(mem, creep, task) {
 
     pushSample(trace, {
         tick: Game.time,
+        taskId: task.id,
         creep: creep.name,
         room: creep.room.name,
         pos: { x: creep.pos.x, y: creep.pos.y },
@@ -117,12 +127,53 @@ function recordSample(mem, creep, task) {
     });
 }
 
+// Continues the record after a task has ended, for up to POST_TERMINAL_WINDOW
+// ticks, so cancellation, arrival and blockage are followed by visible
+// quiescence rather than the trace simply going silent the instant mem.task
+// is cleared. Requires a live creep to observe position/room from — there is
+// no equivalent tail after body-loss (see recordBodyLossSample).
+function recordQuiescenceSample(mem, creep) {
+    const trace = mem.trace;
+    if (!trace || !trace.active) return;
+    const last = mem.last;
+    if (!last) return;
+
+    const dest = { x: last.x, y: last.y };
+    let occupants = null;
+    if (typeof creep.room.lookForAt === 'function') {
+        occupants = creep.room.lookForAt(LOOK_CREEPS, dest.x, dest.y)
+            .map((c) => c.name)
+            .filter((n) => n !== creep.name);
+    }
+
+    pushSample(trace, {
+        tick: Game.time,
+        taskId: last.id,
+        creep: creep.name,
+        room: creep.room.name,
+        pos: { x: creep.pos.x, y: creep.pos.y },
+        dest: dest,
+        range: Math.max(Math.abs(creep.pos.x - dest.x), Math.abs(creep.pos.y - dest.y)),
+        state: last.state,
+        reason: last.reason || '',
+        engineResult: null,
+        engineResultTick: null,
+        lastMoveTick: last.lastMoveTick,
+        destOccupants: occupants,
+        quiescence: true
+    });
+}
+
 function recordBodyLossSample(mem, task) {
     const trace = mem.trace;
     if (!trace || !trace.active) return;
 
+    // No post-terminal tail follows this one: the body is gone, so there is
+    // no position or room left to observe on a subsequent tick. This is the
+    // single piece of evidence for this task's end, not the start of a tail.
     pushSample(trace, {
         tick: Game.time,
+        taskId: task.id,
         creep: mem.creep,
         room: null,
         pos: task.posBefore || null,
@@ -220,10 +271,15 @@ module.exports = {
         if (mem.creep !== creep.name) return;
 
         const task = mem.task;
-        if (!task) return;
+        if (task) {
+            executeTask(mem, creep, task);
+            recordSample(mem, creep, task);
+            return;
+        }
 
-        executeTask(mem, creep, task);
-        recordSample(mem, creep, task);
+        // No active task. If one just ended, continue its post-terminal tail
+        // (recordQuiescenceSample no-ops once the trace has closed itself).
+        recordQuiescenceSample(mem, creep);
     }
 };
 
@@ -244,12 +300,16 @@ global.pGoto = function (x, y, ignoreCreeps) {
         return 'Body cannot move: no active MOVE part.';
     }
 
-    // Never let a task vanish without an outcome.
+    // Never let a task vanish without an outcome — including in the trace.
     if (mem.task) {
+        const superseded = mem.task;
         finish(mem, 'failed', 'superseded');
+        superseded.submittedThisTick = false; // nothing was submitted this call
+        recordSample(mem, creep, superseded);
     }
 
     mem.task = {
+        id: `goto@${Game.time}`,
         type: 'goto',
         x: x,
         y: y,
@@ -270,8 +330,18 @@ global.pGoto = function (x, y, ignoreCreeps) {
 global.pStop = function () {
     const mem = store();
     if (!mem.task) return 'No active task.';
+    const task = mem.task;
     // Recorded as a failure, not a completion: the objective was not achieved.
     finish(mem, 'failed', 'cancelled');
+    task.submittedThisTick = false; // this call submitted nothing
+
+    const creep = Game.creeps[mem.creep];
+    if (creep) {
+        recordSample(mem, creep, task);
+    } else {
+        recordBodyLossSample(mem, task);
+    }
+
     return 'Task cancelled. No further movement intents will be submitted.';
 };
 
@@ -290,7 +360,7 @@ global.pStatus = function () {
 
     const t = mem.task;
     if (t) {
-        lines.push(`Task: ${t.type} -> (${t.x},${t.y})  state: ${t.state}`);
+        lines.push(`Task: ${t.id}  ${t.type} -> (${t.x},${t.y})  state: ${t.state}`);
         lines.push(`  issued ${t.issued}  deadline ${t.deadline}  now ${Game.time}`);
         lines.push(`  last displacement tick ${t.lastMoveTick} (${Game.time - t.lastMoveTick} ago, patience ${PATIENCE})`);
         lines.push(`  last engine result: ${resultName(t.lastResult)}`);
@@ -308,9 +378,12 @@ global.pStatus = function () {
 
 global.pTraceStart = function (capacity) {
     const mem = store();
+    // Clamped, not merely defaulted: an arbitrarily large request must not
+    // bypass the bound this contract is built around.
+    const requested = (Number.isInteger(capacity) && capacity > 0) ? capacity : MAX_TRACE_CAPACITY;
     mem.trace = {
         active: true,
-        capacity: (Number.isInteger(capacity) && capacity > 0) ? capacity : DEFAULT_TRACE_CAPACITY,
+        capacity: Math.min(requested, MAX_TRACE_CAPACITY),
         samples: [],
         discarded: 0,
         firstRetainedTick: null,
