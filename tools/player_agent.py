@@ -35,11 +35,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 import httpx
 
 import player_cli
+import protege_knowledge
 from screeps_api import ScreepsAuthError, ScreepsRateLimitError
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
 DEFAULT_MODEL = "llama3-groq-tool-use:latest"
 DEFAULT_LOG = str(Path(__file__).parent / "protege_log.jsonl")
+DEFAULT_KNOWLEDGE = str(Path(__file__).parent / "protege_knowledge.json")
 
 # Hard daily ceiling, measured against the real account. Leave real margin
 # below it -- other issuers (the GUI, the CLI, you) share the same budget.
@@ -106,6 +108,9 @@ you are a scout. Movement and looking around are all you can do right now.
 
 What you currently perceive:
 {perception}
+
+What you've learned from your own past attempts:
+{knowledge}
 
 What your mentor (the "player" body) has been doing lately:
 {mentor_context}
@@ -230,8 +235,21 @@ def _log(path: str, entry: dict[str, Any]) -> None:
 
 
 def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
-              log_path: str) -> None:
+              log_path: str, knowledge_path: str | None) -> None:
     status = player_cli.status(client=client, target=target)
+
+    # Deterministic knowledge update: folds the engine's own last-reported
+    # goto outcome into the persistent record, every cycle, regardless of
+    # which branch below runs -- mem.last doesn't change until the next
+    # task finishes, and update_knowledge is idempotent on its task id, so
+    # reading it repeatedly is harmless. knowledge_path=None disables the
+    # experiment (a clean baseline run for comparison).
+    knowledge_text = "Retained knowledge disabled for this run."
+    if knowledge_path is not None:
+        knowledge = protege_knowledge.load_knowledge(knowledge_path)
+        protege_knowledge.update_knowledge(knowledge, status.get("last"))
+        protege_knowledge.save_knowledge(knowledge_path, knowledge)
+        knowledge_text = protege_knowledge.format_knowledge(knowledge)
 
     if not status.get("creep"):
         print(f"[{cycle}] No live body for '{target}' -- spawning a scout.")
@@ -256,13 +274,19 @@ def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
         creep_name=status.get("creep"),
         room=survey_data.get("room", "?"),
         perception=_format_perception(survey_data),
+        knowledge=knowledge_text,
         mentor_context=_format_mentor_context(mentor_status),
     )
+
+    # Logged on every cycle that actually built a prompt, so a before/after
+    # comparison of --knowledge on vs. off can read context size straight
+    # from the log rather than recomputing it after the fact.
+    prompt_chars = len(system_prompt)
 
     decision = ask_ollama(model, system_prompt)
     if decision is None:
         print(f"[{cycle}] Model returned no tool call -- treating as wait.")
-        _log(log_path, {"cycle": cycle, "event": "no-tool-call"})
+        _log(log_path, {"cycle": cycle, "event": "no-tool-call", "promptChars": prompt_chars})
         return
 
     name, args = decision["name"], decision["arguments"]
@@ -271,7 +295,8 @@ def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
     ok, reason = validate_decision(name, args)
     if not ok:
         print(f"[{cycle}] Rejected malformed decision: {reason}")
-        _log(log_path, {"cycle": cycle, "event": "rejected-decision", "action": name, "args": args, "reason": reason})
+        _log(log_path, {"cycle": cycle, "event": "rejected-decision", "action": name, "args": args,
+                         "reason": reason, "promptChars": prompt_chars})
         return
 
     if name == "goto":
@@ -279,11 +304,12 @@ def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
     elif name == "stop":
         r = player_cli.stop(client=client, target=target)
     else:
-        _log(log_path, {"cycle": cycle, "event": "decision", "action": name, "args": args})
+        _log(log_path, {"cycle": cycle, "event": "decision", "action": name, "args": args, "promptChars": prompt_chars})
         print(f"[{cycle}] Waiting.")
         return
 
-    _log(log_path, {"cycle": cycle, "event": "decision", "action": name, "args": args, "order": r["order"]})
+    _log(log_path, {"cycle": cycle, "event": "decision", "action": name, "args": args,
+                     "order": r["order"], "promptChars": prompt_chars})
 
 
 def main() -> int:
@@ -299,7 +325,13 @@ def main() -> int:
     parser.add_argument("--survey-every", type=int, default=3,
                          help="Re-survey every N cycles instead of every cycle (default 3).")
     parser.add_argument("--log", default=DEFAULT_LOG)
+    parser.add_argument("--knowledge", default=DEFAULT_KNOWLEDGE,
+                         help="Path to the persistent goto-outcome knowledge record.")
+    parser.add_argument("--no-knowledge", action="store_true",
+                         help="Disable the knowledge experiment entirely -- a clean baseline run "
+                              "for comparison against a run with --knowledge enabled.")
     args = parser.parse_args()
+    knowledge_path = None if args.no_knowledge else args.knowledge
 
     # Priced at the worst case -- every cycle's order exhausting its POST
     # retries (ScreepsClient's default retries=3) -- not at the optimistic
@@ -340,7 +372,7 @@ def main() -> int:
     try:
         while args.cycles == 0 or cycle < args.cycles:
             try:
-                run_cycle(client, args.target, args.model, cycle, args.survey_every, args.log)
+                run_cycle(client, args.target, args.model, cycle, args.survey_every, args.log, knowledge_path)
                 consecutive_failures = 0
             except (ScreepsAuthError, ScreepsRateLimitError) as exc:
                 print(f"[{cycle}] ERROR: {exc}", file=sys.stderr)

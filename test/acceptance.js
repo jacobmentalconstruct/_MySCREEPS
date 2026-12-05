@@ -1119,11 +1119,11 @@ section('role.protege — independent second body (real order bridge, no live en
         }, opts);
     }
 
-    // -- run() claims an empty slot and moves toward a set target ----------
+    // -- run() claims an empty slot and moves toward a set task ------------
     {
         shim.nextTick();
         shim.resetGame();
-        global.Memory.protege = { creep: '', target: null };
+        global.Memory.protege = { creep: '', task: null, last: null, seq: 0 };
         let moveCalls = [];
         const creep = protegeCreep('protege_1', 5, 5, {
             moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
@@ -1137,22 +1137,26 @@ section('role.protege — independent second body (real order bridge, no live en
         global.Memory.protege.order = { id: 'pg-1', type: 'goto', x: 20, y: 20 };
         roleProtege.tick();
         roleProtege.run(creep);
-        assert('protege: a goto order sets a target, and run() moves toward it',
+        assert('protege: a goto order sets a task, and run() moves toward it',
             moveCalls.length === 1 && moveCalls[0].x === 20 && moveCalls[0].y === 20);
     }
 
-    // -- Arriving at the target clears it, no further moveTo calls ---------
+    // -- Arriving at the target completes the task, no further moveTo calls
     {
         shim.nextTick();
         shim.resetGame();
         let moveCalls = 0;
         const creep = protegeCreep('protege_2', 20, 20, { moveTo: () => { moveCalls++; return OK; } });
         global.Game.creeps = { protege_2: creep };
-        global.Memory.protege = { creep: 'protege_2', target: { x: 20, y: 20 } };
+        global.Memory.protege = {
+            creep: 'protege_2', last: null, seq: 1,
+            task: { id: 'goto@1#1', type: 'goto', x: 20, y: 20, deadline: 300, state: 'active', reason: '', posBefore: null, lastResult: null, lastMoveTick: shim.tick() }
+        };
 
         roleProtege.run(creep);
-        assert('protege: arriving at the target clears it without moving further',
-            global.Memory.protege.target === null && moveCalls === 0);
+        assert('protege: arriving at the target completes the task without moving further',
+            global.Memory.protege.task === null && moveCalls === 0 &&
+            global.Memory.protege.last.state === 'complete' && global.Memory.protege.last.reason === 'arrived');
     }
 
     // -- A body with no MOVE part is refused a goto order -------------------
@@ -1164,13 +1168,71 @@ section('role.protege — independent second body (real order bridge, no live en
             getActiveBodyparts: (t) => (t === MOVE ? 0 : 1)
         });
         global.Game.creeps = { protege_3: creep };
-        global.Memory.protege = { creep: 'protege_3', target: null };
+        global.Memory.protege = { creep: 'protege_3', task: null, last: null, seq: 0 };
 
         global.Memory.protege.order = { id: 'pg-2', type: 'goto', x: 1, y: 1 };
         roleProtege.tick();
         assert('protege: a goto order is refused without a MOVE part',
             global.Memory.protege.orderResult.accepted === false &&
-            global.Memory.protege.target === null);
+            global.Memory.protege.task === null);
+    }
+
+    // -- Stall detection: no progress for PATIENCE ticks fails as blocked --
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const creep = protegeCreep('protege_6', 5, 5, { moveTo: () => OK });
+        global.Game.creeps = { protege_6: creep };
+        global.Memory.protege = { creep: 'protege_6', task: null, last: null, seq: 0 };
+
+        global.Memory.protege.order = { id: 'pg-6', type: 'goto', x: 40, y: 40 };
+        roleProtege.tick();
+        for (let i = 0; i < 10; i++) {
+            shim.nextTick();
+            roleProtege.run(creep);
+        }
+        assert('protege: a stalled goto (no displacement) fails as blocked',
+            global.Memory.protege.task === null &&
+            global.Memory.protege.last.state === 'failed' && global.Memory.protege.last.reason === 'blocked',
+            `got ${JSON.stringify(global.Memory.protege.last)}`);
+    }
+
+    // -- ERR_NO_PATH fails immediately as no-path, a stronger signal than
+    // a stall -- the engine itself found zero path, not just slow progress.
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const creep = protegeCreep('protege_7', 5, 5, { moveTo: () => ERR_NO_PATH });
+        global.Game.creeps = { protege_7: creep };
+        global.Memory.protege = { creep: 'protege_7', task: null, last: null, seq: 0 };
+
+        global.Memory.protege.order = { id: 'pg-7', type: 'goto', x: 10, y: 10 };
+        roleProtege.tick();
+        roleProtege.run(creep);
+        assert('protege: ERR_NO_PATH fails the task immediately as no-path',
+            global.Memory.protege.task === null &&
+            global.Memory.protege.last.state === 'failed' && global.Memory.protege.last.reason === 'no-path',
+            `got ${JSON.stringify(global.Memory.protege.last)}`);
+    }
+
+    // -- Body loss during an active task is reconciled, not left dangling --
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const creep = protegeCreep('protege_8', 5, 5, { moveTo: () => OK });
+        global.Game.creeps = { protege_8: creep };
+        global.Memory.protege = { creep: 'protege_8', task: null, last: null, seq: 0 };
+
+        global.Memory.protege.order = { id: 'pg-8', type: 'goto', x: 40, y: 40 };
+        roleProtege.tick();
+        roleProtege.run(creep); // task becomes active
+
+        delete global.Game.creeps.protege_8;
+        roleProtege.tick();
+        assert('protege: body loss during an active task is reconciled to failed/body-lost',
+            global.Memory.protege.task === null &&
+            global.Memory.protege.last.state === 'failed' && global.Memory.protege.last.reason === 'body-lost',
+            `got ${JSON.stringify(global.Memory.protege.last)}`);
     }
 
     // -- Survey reuses the same lib.playerBody snapshot role.player uses ---
@@ -1189,7 +1251,7 @@ section('role.protege — independent second body (real order bridge, no live en
         const creep = protegeCreep('protege_4', 2, 2, { room });
         global.Game.creeps = { protege_4: creep };
         global.Game.map = { describeExits: () => ({}) };
-        global.Memory.protege = { creep: 'protege_4', target: null };
+        global.Memory.protege = { creep: 'protege_4', task: null, last: null, seq: 0 };
         global.Memory.allies = [];
 
         global.Memory.protege.order = { id: 'pg-3', type: 'survey' };
@@ -1207,7 +1269,7 @@ section('role.protege — independent second body (real order bridge, no live en
         global.Game.spawns = {
             Spawn1: { spawning: null, spawnCreep: (body, name, opts) => { calls.push({ body, name, opts }); return OK; } }
         };
-        global.Memory.protege = { creep: '', target: null };
+        global.Memory.protege = { creep: '', task: null, last: null, seq: 0 };
 
         global.Memory.protege.order = { id: 'pg-4', type: 'spawn', playerType: 'guard' };
         roleProtege.tick();

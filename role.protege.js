@@ -6,11 +6,20 @@
  * How to use: Registered under the 'protege' role in main.js. Call tick()
  * once per tick. Intended issuer is tools/player_agent.py (an Ollama-driven
  * loop) via Memory.protege.order — the same order-bridge shape role.player
- * already uses, just under its own Memory key and its own, much simpler
- * movement model: no stall detection, no deadline, just "move toward target
- * until there, or until told otherwise."
+ * already uses, just under its own Memory key. goto is a bounded task with
+ * stall/deadline detection and a recorded outcome (mem.last), the same shape
+ * role.player.js uses — needed so an outside caller (tools/player_agent.py)
+ * can learn a destination's real engine-determined outcome instead of
+ * guessing from a single moveTo return code.
  */
 const playerBody = require('lib.playerBody');
+
+const TASK_REQUIRES = { goto: [MOVE] };
+
+// Same starting points as role.player.js's PATIENCE/DEADLINE -- not
+// independently tuned for this body.
+const PATIENCE = 10;
+const DEADLINE = 300;
 
 const RESULT_NAMES = {};
 RESULT_NAMES[OK] = 'OK';
@@ -31,9 +40,27 @@ function resultName(code) {
 // a death could otherwise be reported or its history closed out.
 function store() {
     if (!Memory.protege) {
-        Memory.protege = { creep: '', target: null, lastResult: null };
+        Memory.protege = { creep: '', task: null, last: null, seq: 0 };
     }
     return Memory.protege;
+}
+
+function can(creep, type) {
+    const parts = TASK_REQUIRES[type] || [];
+    return parts.every((p) => creep.getActiveBodyparts(p) > 0);
+}
+
+// Mirrors role.player.js's finish(): the only place a task's outcome is
+// decided, so mem.last always reflects a real engine-observed result
+// (arrived, blocked, no-path, deadline, cancelled) rather than a guess.
+function finish(mem, state, reason) {
+    const task = mem.task;
+    if (!task) return;
+    task.state = state;
+    task.reason = reason;
+    task.endedAt = Game.time;
+    mem.last = task;
+    mem.task = null;
 }
 
 function doGoto(x, y) {
@@ -42,17 +69,33 @@ function doGoto(x, y) {
     if (!creep) {
         return { accepted: false, reason: 'no-body', message: 'No protege body. Spawn one with pSpawn-style spawn order.' };
     }
-    if (creep.getActiveBodyparts(MOVE) === 0) {
+    if (!can(creep, 'goto')) {
         return { accepted: false, reason: 'no-bodypart', message: 'This body has no MOVE part.' };
     }
-    mem.target = { x: x, y: y };
-    return { accepted: true, message: `Heading to (${x},${y})` };
+    if (mem.task) {
+        finish(mem, 'failed', 'superseded');
+    }
+    mem.seq = (mem.seq || 0) + 1;
+    mem.task = {
+        id: `goto@${Game.time}#${mem.seq}`,
+        type: 'goto',
+        x: x,
+        y: y,
+        issued: Game.time,
+        deadline: Game.time + DEADLINE,
+        state: 'active',
+        reason: '',
+        posBefore: null,
+        lastResult: null,
+        lastMoveTick: Game.time
+    };
+    return { accepted: true, taskId: mem.task.id, message: `Heading to (${x},${y})` };
 }
 
 function doStop() {
     const mem = store();
-    if (!mem.target) return { accepted: false, reason: 'no-target', message: 'Not moving.' };
-    mem.target = null;
+    if (!mem.task) return { accepted: false, reason: 'no-task', message: 'Not moving.' };
+    finish(mem, 'failed', 'cancelled');
     return { accepted: true, message: 'Stopped.' };
 }
 
@@ -99,11 +142,47 @@ function reconcileOrder(mem) {
     mem.orderResult = Object.assign({ id: order.id, resolvedAt: Game.time }, result);
 }
 
+// Mirrors role.player.js's executeTask(): observes displacement, then
+// checks arrival/capability/deadline/stall before submitting a new moveTo.
+// Order matters -- arrival is checked before stall/deadline so arriving on
+// the final tick counts as completion, not a race against the clock.
+function executeTask(mem, creep, task) {
+    if (task.posBefore &&
+        (task.posBefore.x !== creep.pos.x || task.posBefore.y !== creep.pos.y)) {
+        task.lastMoveTick = Game.time;
+    }
+
+    if (creep.pos.x === task.x && creep.pos.y === task.y) {
+        finish(mem, 'complete', 'arrived');
+        return;
+    }
+    if (!can(creep, task.type)) {
+        finish(mem, 'failed', 'capability');
+        return;
+    }
+    if (Game.time >= task.deadline) {
+        finish(mem, 'failed', 'deadline');
+        return;
+    }
+    if (Game.time - task.lastMoveTick >= PATIENCE) {
+        finish(mem, 'failed', 'blocked');
+        return;
+    }
+
+    task.posBefore = { x: creep.pos.x, y: creep.pos.y };
+    task.lastResult = creep.moveTo(task.x, task.y);
+
+    if (task.lastResult === ERR_NO_PATH) {
+        finish(mem, 'failed', 'no-path');
+    }
+}
+
 module.exports = {
     tick() {
         const mem = store();
         reconcileOrder(mem);
         if (mem.creep && !Game.creeps[mem.creep]) {
+            if (mem.task) finish(mem, 'failed', 'body-lost');
             playerBody.closeHistory(mem, mem.creep);
         }
     },
@@ -119,11 +198,7 @@ module.exports = {
         }
         if (mem.creep !== creep.name) return;
 
-        if (!mem.target) return;
-        if (creep.pos.x === mem.target.x && creep.pos.y === mem.target.y) {
-            mem.target = null;
-            return;
-        }
-        mem.lastResult = creep.moveTo(mem.target.x, mem.target.y);
+        if (!mem.task) return;
+        executeTask(mem, creep, mem.task);
     }
 };
