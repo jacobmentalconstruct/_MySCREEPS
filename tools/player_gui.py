@@ -28,7 +28,8 @@ TILE_PX = 10
 GRID = 50
 CANVAS_PX = TILE_PX * GRID
 
-TERRAIN_COLORS = {"0": "#2b2b2b", "1": "#111111", "2": "#3a3326", "3": "#111111"}
+TERRAIN_COLORS = {"0": "#20232a", "1": "#787c86", "2": "#5a4a2a", "3": "#787c86"}
+TERRAIN_NAMES = {"0": "plain", "1": "wall", "2": "swamp", "3": "wall"}
 PLAYER_COLOR = "#00e0ff"
 DEST_COLOR = "#ffaa00"
 PENDING_COLOR = "#ff4477"
@@ -217,7 +218,15 @@ class PlayerGUI:
         y = max(1, min(48, event.y // TILE_PX))
         self.pending_dest = (x, y)
         self._redraw_markers()
-        self._log(f"Destination selected: ({x},{y}) — click Goto to send")
+
+        terrain = self.terrain_cache.get(self.room, "")
+        code = terrain[y * 50 + x] if len(terrain) == 2500 else "0"
+        kind = TERRAIN_NAMES.get(code, "unknown")
+        if kind == "wall":
+            self._log(f"Destination selected: ({x},{y}) — WALL, moveTo will return "
+                      "ERR_NO_PATH if sent. Pick another tile.")
+        else:
+            self._log(f"Destination selected: ({x},{y}) — {kind} — click Goto to send")
 
     # --- Actions ---------------------------------------------------------
 
