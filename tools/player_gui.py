@@ -200,7 +200,7 @@ class PlayerGUI:
         ignore_creeps = self.ignore_creeps_var.get()
 
         def fn():
-            return player_cli.goto(x, y, ignore_creeps, client=self.client)
+            return player_cli.goto(x, y, ignore_creeps, client=self.client, issued_by="gui")
 
         def done(result, error):
             if error:
@@ -212,7 +212,7 @@ class PlayerGUI:
 
     def _on_stop(self) -> None:
         def fn():
-            return player_cli.stop(client=self.client)
+            return player_cli.stop(client=self.client, issued_by="gui")
 
         def done(result, error):
             if error:
@@ -227,7 +227,7 @@ class PlayerGUI:
         action = player_cli.trace_stop if trace else player_cli.trace_start
 
         def fn():
-            return action(client=self.client)
+            return action(client=self.client, issued_by="gui")
 
         def done(result, error):
             if error:

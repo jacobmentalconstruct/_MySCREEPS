@@ -79,52 +79,53 @@ def _issue_order(client: ScreepsClient, order: dict[str, Any], force: bool) -> d
 
 
 def goto(x: int, y: int, ignore_creeps: bool = False, force: bool = False,
-         shard: str = "shard1", client: ScreepsClient | None = None) -> dict[str, Any]:
+         shard: str = "shard1", client: ScreepsClient | None = None,
+         issued_by: str = ISSUED_BY) -> dict[str, Any]:
     client = client or make_client(shard)
     order = {
-        "id": _new_order_id(ISSUED_BY),
+        "id": _new_order_id(issued_by),
         "type": "goto",
         "x": x,
         "y": y,
         "ignoreCreeps": bool(ignore_creeps),
-        "issuedBy": ISSUED_BY,
+        "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
     return _issue_order(client, order, force)
 
 
 def stop(force: bool = False, shard: str = "shard1",
-          client: ScreepsClient | None = None) -> dict[str, Any]:
+          client: ScreepsClient | None = None, issued_by: str = ISSUED_BY) -> dict[str, Any]:
     client = client or make_client(shard)
     order = {
-        "id": _new_order_id(ISSUED_BY),
+        "id": _new_order_id(issued_by),
         "type": "stop",
-        "issuedBy": ISSUED_BY,
+        "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
     return _issue_order(client, order, force)
 
 
 def trace_start(capacity: int | None = None, force: bool = False, shard: str = "shard1",
-                 client: ScreepsClient | None = None) -> dict[str, Any]:
+                 client: ScreepsClient | None = None, issued_by: str = ISSUED_BY) -> dict[str, Any]:
     client = client or make_client(shard)
     order = {
-        "id": _new_order_id(ISSUED_BY),
+        "id": _new_order_id(issued_by),
         "type": "trace_start",
         "capacity": capacity,
-        "issuedBy": ISSUED_BY,
+        "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
     return _issue_order(client, order, force)
 
 
 def trace_stop(force: bool = False, shard: str = "shard1",
-                client: ScreepsClient | None = None) -> dict[str, Any]:
+                client: ScreepsClient | None = None, issued_by: str = ISSUED_BY) -> dict[str, Any]:
     client = client or make_client(shard)
     order = {
-        "id": _new_order_id(ISSUED_BY),
+        "id": _new_order_id(issued_by),
         "type": "trace_stop",
-        "issuedBy": ISSUED_BY,
+        "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
     return _issue_order(client, order, force)
