@@ -15,6 +15,13 @@ const SYNTH_BOOTSTRAP = `
         btn.style.cssText = 'position:fixed;bottom:48px;left:72px;z-index:99999;background:#1E1E2F;color:#5eead4;border:1px solid #5eead4;border-radius:0;padding:4px 8px;font:11px monospace;cursor:pointer;opacity:0.9;';
         btn.onclick = function() { if (window.screepsSfx) window.screepsSfx.toggle(); };
         document.body.appendChild(btn);
+        document.addEventListener('click', function prime() {
+            if (window.screepsSfx && !window.screepsSfx.muted) {
+                window.screepsSfx.toggle();
+                window.screepsSfx.toggle();
+            }
+            document.removeEventListener('click', prime);
+        }, { once: true });
     }
 
     if (window.screepsSfx && window.screepsSfx.version === 2) return;
@@ -37,8 +44,18 @@ const SYNTH_BOOTSTRAP = `
 
         toggle() {
             this.muted = !this.muted;
-            if (!this.muted && ctx && ctx.state === 'suspended') {
-                ctx.resume().catch(() => {});
+            if (!this.muted && AC) {
+                if (!ctx) {
+                    ctx = new AC();
+                    masterFilter = ctx.createBiquadFilter();
+                    masterFilter.type = 'lowpass';
+                    masterFilter.frequency.value = (this.cfg && this.cfg.filterCutoff) || 1200;
+                    masterFilter.Q.value = 0.7;
+                    masterFilter.connect(ctx.destination);
+                }
+                if (ctx.state === 'suspended') {
+                    ctx.resume().catch(() => {});
+                }
             }
             const btn = document.getElementById('screeps-sfx-toggle');
             if (btn) {
