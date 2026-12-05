@@ -11,6 +11,26 @@ const sysAudio   = require('sys.audio');
 const sysIntel   = require('sys.intel');
 const sysHud     = require('sys.hud');
 const sysRoads   = require('sys.roads');
+const teamNet    = require('sys.teamnet');
+
+const TN_HOOKS = {
+    oldNote: () => {
+        const sp = Object.values(Game.spawns)[0];
+        const room = sp ? sp.room : null;
+        const allies = Memory.allies || [];
+        const armed = room ? room.find(FIND_HOSTILE_CREEPS, {
+            filter: c => !allies.includes(c.owner.username) &&
+                c.body.some(p => p.hits > 0 && (p.type === ATTACK || p.type === RANGED_ATTACK || p.type === CLAIM))
+        }) : [];
+        return {
+            v: 'ScreepsBRAIN', t: Game.time,
+            rooms: room ? [room.name] : [], remotes: [], danger: [],
+            underAttack: armed.length ? [room.name] : [], attacking: [],
+            safeModeEnds: (room && room.controller.safeMode) ? Game.time + room.controller.safeMode : 0,
+            needEnergy: false
+        };
+    }
+};
 
 global.sfx = sysAudio.toggle;
 
@@ -50,6 +70,11 @@ global.help = function () {
         'sfx()              Toggle audio on/off',
         'vol(0.05)          Set master volume (0-0.2)',
         'boost()            Toggle respawn boost',
+        'team()             Show all partner statuses',
+        'team("name")       Full partner report (JSON)',
+        'teamReq("energy")  Toggle energy request',
+        'teamReq("defend","W23S22") Request defenders',
+        'teamReq("clear")   Clear all requests',
         'intel()            Show game state snapshot',
         'epochStatus()      Show current epoch + policy',
         'Memory.allies      View/set ally whitelist',
@@ -87,6 +112,9 @@ module.exports.loop = function () {
         const handler = roles[creep.memory.role] || roleHauler;
         handler.run(creep);
     }
+
+    try { teamNet.tnSegments(TN_HOOKS); } catch (e) { console.log('[team net] ' + e); }
+    try { teamNet.tnTick(TN_HOOKS); } catch (e) { console.log('[team net] ' + e); }
 
     sysAudio.flush();
 };
