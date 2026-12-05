@@ -460,17 +460,21 @@ section.collapsed .arrow { transform: rotate(-90deg); }
     <div class="ally-card">
       <div class="ally-entry">
         <div class="name">Ally 1</div>
-        <div class="room">Adjacent to W23S24 (set via Memory.allyRoom)</div>
-        <div class="status">Helper harvesting + filling spawn.</div>
+        <div class="room">W23S22 (2 rooms north)</div>
+        <div class="status">Dedicated helper &mdash; auto-targeted by need.</div>
       </div>
       <div class="ally-entry">
         <div class="name">Ally 2</div>
-        <div class="room">Adjacent room</div>
-        <div class="status" style="color:var(--ok);">Whitelisted. Tower heals their creeps.</div>
+        <div class="room">W21S23 (2 west, 1 north)</div>
+        <div class="status">Dedicated helper &mdash; auto-targeted by need.</div>
       </div>
     </div>
     <p style="margin-top:10px;font-size:12px;color:var(--text-muted);">
-      Allies set via <code style="color:var(--accent);">Memory.allies = ['name1', 'name2']</code> in Screeps console (names kept off GitHub).<br>
+      <strong style="color:var(--accent);">Setup:</strong><br>
+      <code style="color:var(--accent);">Memory.allies = ['name1', 'name2']</code> &mdash; whitelist (names kept off GitHub)<br>
+      <code style="color:var(--accent);">Memory.allyRooms = ['W23S22', 'W21S23']</code> &mdash; helper auto-targets neediest room<br>
+      <code style="color:var(--accent);">Memory.allyRoom = 'W23S22'</code> &mdash; manual override (delete to return to auto)<br><br>
+      <strong style="color:var(--warn);">Auto-targeting:</strong> Helpers score each ally room by threats, CLAIM parts, spawn damage, and low energy. One helper spawns per ally room. Intel recorded to <code style="color:var(--accent);">Memory.allyIntel</code> on each visit.<br><br>
       Helper capability: harvest sources, fill spawn/extensions/towers, repair ramparts/walls, ranged attack, heal. Cannot build sites or upgrade controller (engine limit).
     </p>
   </div>
