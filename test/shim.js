@@ -33,7 +33,7 @@ const CONSTANTS = {
 
     FIND_SOURCES: 105, FIND_SOURCES_ACTIVE: 104, FIND_CREEPS: 101,
     FIND_HOSTILE_CREEPS: 103, FIND_STRUCTURES: 107, FIND_MY_STRUCTURES: 108,
-    FIND_DROPPED_RESOURCES: 106, FIND_CONSTRUCTION_SITES: 111,
+    FIND_DROPPED_RESOURCES: 106, FIND_CONSTRUCTION_SITES: 111, FIND_MINERALS: 116,
     FIND_EXIT_TOP: 1, FIND_EXIT_RIGHT: 3, FIND_EXIT_BOTTOM: 5, FIND_EXIT_LEFT: 7,
 
     LOOK_CREEPS: 'creep', TERRAIN_MASK_WALL: 1, TERRAIN_MASK_SWAMP: 2,
@@ -65,7 +65,8 @@ function nextTick() {
 function resetGame() {
     global.Game = {
         creeps: {}, spawns: {}, rooms: {}, time: tickCounter,
-        cpu: { getUsed: () => 0, limit: 20, tickLimit: 500, bucket: 10000 }
+        cpu: { getUsed: () => 0, limit: 20, tickLimit: 500, bucket: 10000 },
+        map: { describeExits: () => ({}) }
     };
     global.Memory = {};
     global.RawMemory = { segments: {}, setPublicSegments() {}, setActiveSegments() {} };
@@ -90,7 +91,7 @@ function makeRoom(opts) {
             level: 1, my: true, ticksToDowngrade: 20000, upgradeBlocked: false,
             progress: 0, progressTotal: 100, safeMode: 0, safeModeAvailable: 1,
             safeModeCooldown: 0,
-            pos: { findInRange: () => [] }
+            pos: Object.assign({ x: 25, y: 25, findInRange: () => [] }, opts.controllerPos || {})
         }, opts.controller || {}),
         find(type) {
             if (Object.prototype.hasOwnProperty.call(findResults, type)) {

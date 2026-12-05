@@ -33,6 +33,12 @@ PLAYER_COLOR = "#00e0ff"
 DEST_COLOR = "#ffaa00"
 PENDING_COLOR = "#ff4477"
 
+SOURCE_COLOR = "#ffe066"
+MINERAL_COLOR = "#b388ff"
+STRUCTURE_MINE_COLOR = "#66ff99"
+STRUCTURE_OTHER_COLOR = "#888888"
+CREEP_COLORS = {"me": "#55ff55", "ally": "#00ffcc", "hostile": "#ff3333"}
+
 
 class PlayerGUI:
     def __init__(self, root: tk.Tk, room: str, shard: str):
@@ -45,6 +51,7 @@ class PlayerGUI:
         self.terrain_cache: dict[str, str] = {}
         self.pending_dest: tuple[int, int] | None = None
         self.last_status: dict = {}
+        self.last_survey: dict = {}
 
         root.title(f"Player Surface — {room}")
 
@@ -70,7 +77,8 @@ class PlayerGUI:
         btns.grid(row=1, column=1, sticky="ew", pady=4)
         ttk.Button(btns, text="Goto selected", command=self._on_goto).pack(fill="x")
         ttk.Button(btns, text="Stop", command=self._on_stop).pack(fill="x", pady=2)
-        ttk.Button(btns, text="Refresh", command=self._on_refresh).pack(fill="x")
+        ttk.Button(btns, text="Survey room", command=self._on_survey).pack(fill="x")
+        ttk.Button(btns, text="Refresh", command=self._on_refresh).pack(fill="x", pady=2)
         self.trace_btn = ttk.Button(btns, text="Start trace", command=self._on_trace_toggle)
         self.trace_btn.pack(fill="x", pady=2)
         self.ignore_creeps_var = tk.BooleanVar(value=False)
@@ -147,6 +155,23 @@ class PlayerGUI:
 
     def _redraw_markers(self) -> None:
         self.canvas.delete("marker")
+
+        # Survey layer drawn first, underneath the position/destination dots,
+        # and only when it matches the room currently shown — a survey of a
+        # different room is stale for this canvas, not wrong, so it is kept
+        # (see _render_status) but not drawn over the wrong map.
+        if self.last_survey.get("room") == self.room:
+            for src in self.last_survey.get("sources", []):
+                self._draw_dot(src["x"], src["y"], SOURCE_COLOR, "marker", r=4)
+            for min_ in self.last_survey.get("minerals", []):
+                self._draw_dot(min_["x"], min_["y"], MINERAL_COLOR, "marker", r=4)
+            for st in self.last_survey.get("structures", []):
+                color = STRUCTURE_MINE_COLOR if st.get("my") else STRUCTURE_OTHER_COLOR
+                self._draw_square(st["x"], st["y"], color, "marker")
+            for c in self.last_survey.get("creeps", []):
+                color = CREEP_COLORS.get(c.get("relation"), STRUCTURE_OTHER_COLOR)
+                self._draw_dot(c["x"], c["y"], color, "marker", r=3)
+
         pos = self.last_status.get("lastObservedPos")
         if pos and pos.get("x") is not None and pos.get("room") == self.room:
             self._draw_dot(pos["x"], pos["y"], PLAYER_COLOR, "marker")
@@ -156,10 +181,14 @@ class PlayerGUI:
         if self.pending_dest:
             self._draw_dot(self.pending_dest[0], self.pending_dest[1], PENDING_COLOR, "marker")
 
-    def _draw_dot(self, x: int, y: int, color: str, tag: str) -> None:
+    def _draw_dot(self, x: int, y: int, color: str, tag: str, r: int = TILE_PX // 2) -> None:
         cx, cy = x * TILE_PX + TILE_PX // 2, y * TILE_PX + TILE_PX // 2
-        r = TILE_PX // 2
         self.canvas.create_oval(cx - r, cy - r, cx + r, cy + r, fill=color, outline="", tags=tag)
+
+    def _draw_square(self, x: int, y: int, color: str, tag: str) -> None:
+        self.canvas.create_rectangle(
+            x * TILE_PX + 1, y * TILE_PX + 1, (x + 1) * TILE_PX - 1, (y + 1) * TILE_PX - 1,
+            fill=color, outline="", tags=tag)
 
     def _load_room(self) -> None:
         room = self.room_var.get().strip() or self.room
@@ -222,6 +251,19 @@ class PlayerGUI:
 
         self._run_async(fn, done)
 
+    def _on_survey(self) -> None:
+        def fn():
+            return player_cli.survey(client=self.client, issued_by="gui")
+
+        def done(result, error):
+            if error:
+                self._log(f"survey refused: {error}")
+                return
+            self._log(f"Order sent: {result['order']['id']} survey — "
+                      "hit Refresh once it's resolved to see it drawn")
+
+        self._run_async(fn, done)
+
     def _on_trace_toggle(self) -> None:
         trace = self.last_status.get("_traceActive", False)
         action = player_cli.trace_stop if trace else player_cli.trace_start
@@ -246,6 +288,7 @@ class PlayerGUI:
                 f"{len(trace.get('samples', []))} samples retained"
                 if trace.get("active") or trace.get("samples") else "no session"
             )
+            status["_survey"] = player_cli.survey_data(client=self.client)
             return status
 
         def done(result, error):
@@ -253,6 +296,8 @@ class PlayerGUI:
                 self._log(f"refresh failed: {error}")
                 return
             self.last_status = result
+            if result.get("_survey"):
+                self.last_survey = result["_survey"]
             self._render_status()
             self._redraw_markers()
             self.trace_btn.configure(
@@ -294,6 +339,18 @@ class PlayerGUI:
                 lines.append(f"Last order: {order['type']} — awaiting next tick")
 
         lines.append(f"Trace: {m.get('_traceSummary', 'no session')}")
+
+        survey = self.last_survey
+        if survey:
+            staleness = "" if survey.get("room") == self.room else \
+                f" (for {survey.get('room')}, not the room shown)"
+            lines.append(f"Survey: {survey.get('room')} @ tick {survey.get('tick')}{staleness}")
+            lines.append(f"  {len(survey.get('sources', []))} source(s), "
+                          f"{len(survey.get('minerals', []))} mineral(s), "
+                          f"{len(survey.get('structures', []))} structure(s), "
+                          f"{len(survey.get('creeps', []))} other creep(s)")
+        else:
+            lines.append("Survey: none yet — click Survey room")
 
         self.status_text.configure(state="normal")
         self.status_text.delete("1.0", "end")

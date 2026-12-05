@@ -634,6 +634,125 @@ section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)
 }
 
 // ===========================================================================
+section('Survey — role.player (real doSurvey, no live engine)');
+// ===========================================================================
+{
+    const rolePlayer = require('role.player');
+
+    function surveyCreep(x, y, room) {
+        return {
+            name: 'player_1',
+            pos: { x, y },
+            room: room
+        };
+    }
+
+    // -- A populated room reports every category --------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const room = shim.makeRoom({
+            name: 'SURVEY_CASE',
+            find: {
+                [FIND_SOURCES]: [{ id: 'src1', pos: { x: 5, y: 5 }, energy: 1500, energyCapacity: 3000 }],
+                [FIND_MINERALS]: [{ id: 'min1', pos: { x: 40, y: 40 }, mineralType: 'H', density: 2 }],
+                [FIND_STRUCTURES]: [{ id: 'spawn1', pos: { x: 10, y: 10 }, structureType: 'spawn', my: true, hits: 5000 }],
+                [FIND_CREEPS]: [
+                    { name: 'player_1', pos: { x: 25, y: 25 }, my: true },
+                    { name: 'hauler_1', pos: { x: 12, y: 12 }, my: true, memory: { role: 'hauler' } },
+                    { name: 'enemy_1', pos: { x: 30, y: 30 }, my: false, owner: { username: 'someRaider' } }
+                ]
+            },
+            controller: { my: true, level: 3 }
+        });
+        global.Game.creeps = { player_1: surveyCreep(25, 25, room) };
+        global.Game.map = { describeExits: () => ({ 1: 'SURVEY_NORTH', 3: 'SURVEY_EAST' }) };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+        global.Memory.allies = [];
+
+        const msg = global.pSurvey();
+        assert('survey: the summary message mentions every category with a nonzero count',
+            /1 source/.test(msg) && /1 mineral/.test(msg) && /1 structure/.test(msg) &&
+            /2 other creep/.test(msg) && /2 exit/.test(msg),
+            `got "${msg}"`);
+
+        const data = JSON.parse(global.pSurveyData());
+        assert('survey: sources are reported with position and energy',
+            data.sources.length === 1 && data.sources[0].x === 5 && data.sources[0].energy === 1500);
+        assert('survey: minerals are reported',
+            data.minerals.length === 1 && data.minerals[0].mineralType === 'H');
+        assert('survey: structures are reported with ownership',
+            data.structures.length === 1 && data.structures[0].my === true);
+        assert('survey: the surveying creep itself is excluded from the creep list',
+            data.creeps.length === 2 && data.creeps.every((c) => c.name !== 'player_1'));
+        assert('survey: a colony creep is classified "me", a foreign creep "hostile"',
+            data.creeps.find((c) => c.name === 'hauler_1').relation === 'me' &&
+            data.creeps.find((c) => c.name === 'enemy_1').relation === 'hostile');
+        assert('survey: an owned controller is classified "me"',
+            data.controller && data.controller.relation === 'me' && data.controller.level === 3);
+        assert('survey: exits come from Game.map.describeExits',
+            Object.keys(data.exits).length === 2 && data.exits['1'] === 'SURVEY_NORTH');
+    }
+
+    // -- Ally classification reuses Memory.allies --------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const room = shim.makeRoom({
+            name: 'SURVEY_ALLY_CASE',
+            find: {
+                [FIND_SOURCES]: [], [FIND_MINERALS]: [], [FIND_STRUCTURES]: [],
+                [FIND_CREEPS]: [
+                    { name: 'player_1', pos: { x: 25, y: 25 }, my: true },
+                    { name: 'friend_1', pos: { x: 20, y: 20 }, my: false, owner: { username: 'knownAlly' } }
+                ]
+            },
+            controller: { my: false, owner: { username: 'knownAlly' }, level: 5 }
+        });
+        global.Game.creeps = { player_1: surveyCreep(25, 25, room) };
+        global.Game.map = { describeExits: () => ({}) };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+        global.Memory.allies = ['knownAlly'];
+
+        global.pSurvey();
+        const data = JSON.parse(global.pSurveyData());
+        assert('survey: a creep owned by a listed ally is classified "ally", not "hostile"',
+            data.creeps.find((c) => c.name === 'friend_1').relation === 'ally');
+        assert('survey: a controller owned by a listed ally is classified "ally"',
+            data.controller.relation === 'ally');
+    }
+
+    // -- No body, order vocabulary, independence from task state ------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Game.creeps = {};
+        global.Memory.player = { creep: 'gone', task: null, last: null };
+        assert('survey: with no live body, the call is refused rather than throwing',
+            /No player body/.test(global.pSurvey()));
+
+        shim.resetGame();
+        const room = shim.makeRoom({
+            name: 'SURVEY_ORDER_CASE',
+            find: { [FIND_SOURCES]: [], [FIND_MINERALS]: [], [FIND_STRUCTURES]: [], [FIND_CREEPS]: [] },
+            controller: { my: true, level: 1 }
+        });
+        global.Game.creeps = { player_1: surveyCreep(25, 25, room) };
+        global.Game.map = { describeExits: () => ({}) };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+        global.Memory.allies = [];
+
+        global.Memory.player.order = { id: 'survey-ord-1', type: 'survey' };
+        rolePlayer.tick();
+        assert('survey: is part of the order vocabulary, reconciled by tick()',
+            Memory.player.orderResult.id === 'survey-ord-1' && Memory.player.orderResult.accepted === true &&
+            Memory.player.survey.room === 'SURVEY_ORDER_CASE');
+        assert('survey: does not create or touch a task',
+            Memory.player.task === null);
+    }
+}
+
+// ===========================================================================
 section('Safeguard — sys.epoch per-room-name cache applies within one tick');
 // ===========================================================================
 {

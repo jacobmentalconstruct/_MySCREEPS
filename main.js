@@ -90,6 +90,8 @@ global.help = function () {
         'pGoto(x,y,true)    Same, ignoring creeps when pathing',
         'pStop()            Cancel the active player task',
         'pStatus()          Player body, task state, last outcome',
+        'pSurvey()          Snapshot the room: sources, structures, creeps, exits',
+        'pSurveyData()      Full JSON of the last survey',
         'pTraceStart()      Begin a bounded observation session',
         'pTrace()           Retrieve the current trace as JSON',
         'pTraceStop()       Stop observing (record is preserved)',

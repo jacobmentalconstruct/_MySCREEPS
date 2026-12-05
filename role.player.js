@@ -1,7 +1,7 @@
 /**
  * Module: role.player
  * Responsibility: Executes one bounded movement task for an individually controlled creep and reports its outcome from observed state.
- * How to use: Registered under the 'player' role in main.js. Call tick() once per tick. Drive from the console with pGoto(x, y), pStop(), pStatus(). Observe with pTraceStart(), pTrace(), pTraceStop().
+ * How to use: Registered under the 'player' role in main.js. Call tick() once per tick. Drive from the console with pGoto(x, y), pStop(), pStatus(), pSurvey(), pSurveyData(). Observe with pTraceStart(), pTrace(), pTraceStop().
  */
 const config = require('config');
 
@@ -274,6 +274,7 @@ function reconcileOrder(mem) {
         case 'stop': result = doStop(); break;
         case 'trace_start': result = doTraceStart(order.capacity); break;
         case 'trace_stop': result = doTraceStop(); break;
+        case 'survey': result = doSurvey(); break;
         default: result = { accepted: false, reason: 'unknown-type', message: `Unknown order type: ${order.type}` };
     }
 
@@ -394,12 +395,97 @@ function doStop() {
     return { accepted: true, message: 'Task cancelled. No further movement intents will be submitted.' };
 }
 
+// A survey is a snapshot, not a task: it has no progress, no deadline, no
+// stall to detect — it reports what is observed in the room this tick and
+// is done. It does not touch mem.task at all, so it never competes with or
+// interrupts a goto in progress. Requires no body part: any creep, even one
+// with no WORK/ATTACK/CLAIM at all, can look around.
+function doSurvey() {
+    const mem = store();
+    const creep = Game.creeps[mem.creep];
+    if (!creep) {
+        return { accepted: false, reason: 'no-body', message: 'No player body. Spawn one with memory { role: "player" }.' };
+    }
+
+    const room = creep.room;
+    const allies = Memory.allies || [];
+
+    const sources = room.find(FIND_SOURCES).map((s) => ({
+        id: s.id, x: s.pos.x, y: s.pos.y, energy: s.energy, energyCapacity: s.energyCapacity
+    }));
+
+    const minerals = room.find(FIND_MINERALS).map((m) => ({
+        id: m.id, x: m.pos.x, y: m.pos.y, mineralType: m.mineralType, density: m.density
+    }));
+
+    const structures = room.find(FIND_STRUCTURES).map((s) => ({
+        id: s.id, x: s.pos.x, y: s.pos.y, structureType: s.structureType,
+        my: s.my === true, hits: s.hits !== undefined ? s.hits : null
+    }));
+
+    // 'relation' reuses the same ally list the rest of the colony already
+    // trusts (Memory.allies) — not a second classification scheme.
+    const creeps = room.find(FIND_CREEPS)
+        .filter((c) => c.name !== creep.name)
+        .map((c) => ({
+            name: c.name,
+            x: c.pos.x,
+            y: c.pos.y,
+            relation: c.my ? 'me' : (c.owner && allies.includes(c.owner.username) ? 'ally' : 'hostile'),
+            role: c.my ? c.memory.role : null
+        }));
+
+    const controller = room.controller ? {
+        x: room.controller.pos.x,
+        y: room.controller.pos.y,
+        my: room.controller.my === true,
+        level: room.controller.level,
+        relation: room.controller.my ? 'me' :
+            (!room.controller.owner ? 'unowned' :
+                (allies.includes(room.controller.owner.username) ? 'ally' : 'hostile'))
+    } : null;
+
+    const exits = (typeof Game.map !== 'undefined' && Game.map.describeExits) ?
+        Game.map.describeExits(room.name) : {};
+
+    mem.survey = {
+        tick: Game.time,
+        room: room.name,
+        pos: { x: creep.pos.x, y: creep.pos.y },
+        sources: sources,
+        minerals: minerals,
+        structures: structures,
+        creeps: creeps,
+        controller: controller,
+        exits: exits
+    };
+
+    return {
+        accepted: true,
+        message: `Surveyed ${room.name} @ (${creep.pos.x},${creep.pos.y}): ` +
+            `${sources.length} source(s), ${minerals.length} mineral(s), ` +
+            `${structures.length} structure(s), ${creeps.length} other creep(s), ` +
+            `controller ${controller ? controller.relation : 'none'}, ` +
+            `${Object.keys(exits).length} exit(s)`
+    };
+}
+
 global.pGoto = function (x, y, ignoreCreeps) {
     return doGoto(x, y, ignoreCreeps).message;
 };
 
 global.pStop = function () {
     return doStop().message;
+};
+
+global.pSurvey = function () {
+    return doSurvey().message;
+};
+
+global.pSurveyData = function () {
+    const mem = store();
+    if (!mem.survey) return 'No survey yet. Call pSurvey() first.';
+    return JSON.stringify(mem.survey, null, 2);
 };
 
 global.pStatus = function () {

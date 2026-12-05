@@ -1,10 +1,11 @@
 """tools/player_cli.py — CLI and shared functions for the player operational
 surface (tools/PLAYER_SURFACE_PROPOSAL.md).
 
-Drives role.player's existing pGoto/pStop/pTraceStart/pTraceStop primitive
-over Memory, from outside the Screeps console. No new game capability: the
-order vocabulary here (goto, stop, trace_start, trace_stop) is exactly what
-role.player.js's reconcileOrder() already answers.
+Drives role.player's existing pGoto/pStop/pSurvey/pTraceStart/pTraceStop
+primitive over Memory, from outside the Screeps console. No new game
+capability: the order vocabulary here (goto, stop, survey, trace_start,
+trace_stop) is exactly what role.player.js's reconcileOrder() already
+answers.
 
 Every function here is a single REST round-trip and is also what
 tools/player_gui.py calls directly — one implementation, two front ends.
@@ -14,6 +15,8 @@ Usage:
     python tools/player_cli.py goto 20 20
     python tools/player_cli.py goto 20 20 --ignore-creeps
     python tools/player_cli.py stop
+    python tools/player_cli.py survey
+    python tools/player_cli.py survey-data
     python tools/player_cli.py trace-start --capacity 50
     python tools/player_cli.py trace
     python tools/player_cli.py trace-stop
@@ -131,6 +134,29 @@ def trace_stop(force: bool = False, shard: str = "shard1",
     return _issue_order(client, order, force)
 
 
+def survey(force: bool = False, shard: str = "shard1", client: ScreepsClient | None = None,
+           issued_by: str = ISSUED_BY) -> dict[str, Any]:
+    """Issues a survey order — a write, same unresolved-order guard as any
+    other order. The resulting snapshot is read back with survey_data(),
+    not returned here, since the write only lands on the account's next
+    tick (§3 of tools/PLAYER_SURFACE_PROPOSAL.md).
+    """
+    client = client or make_client(shard)
+    order = {
+        "id": _new_order_id(issued_by),
+        "type": "survey",
+        "issuedBy": issued_by,
+        "issuedAt": int(time.time() * 1000),
+    }
+    return _issue_order(client, order, force)
+
+
+def survey_data(shard: str = "shard1", client: ScreepsClient | None = None) -> dict[str, Any]:
+    """Read-only: one GET of just the most recent survey snapshot."""
+    client = client or make_client(shard)
+    return client.get_user_memory("player.survey") or {}
+
+
 def status(shard: str = "shard1", client: ScreepsClient | None = None) -> dict[str, Any]:
     """Read-only: one GET, no order involved. Returns Memory.player (task,
     last, order, orderResult) plus lastObservedPos, derived from the most
@@ -232,6 +258,9 @@ def main() -> int:
     p_terrain = sub.add_parser("terrain")
     p_terrain.add_argument("room")
 
+    sub.add_parser("survey")
+    sub.add_parser("survey-data")
+
     args = parser.parse_args()
 
     try:
@@ -254,6 +283,11 @@ def main() -> int:
             print(f"Order sent: {r['order']['id']} trace_stop")
         elif args.command == "terrain":
             print(terrain(args.room, client=client))
+        elif args.command == "survey":
+            r = survey(args.force, client=client)
+            print(f"Order sent: {r['order']['id']} survey")
+        elif args.command == "survey-data":
+            print(survey_data(client=client))
     except (UnresolvedOrderError, ScreepsAuthError, ScreepsRateLimitError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
