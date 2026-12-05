@@ -102,6 +102,11 @@ const RECOVERY_OVERRIDE = {
     ]
 };
 
+function helperTarget() {
+    const rooms = (Memory.allyRooms || []).length;
+    return Math.max(rooms, 1);
+}
+
 let tickCache = {};
 let cacheTime = -1;
 
@@ -207,6 +212,11 @@ function resolve(room) {
         }
         active = Object.assign({}, active, { roles: boosted });
     }
+
+    const ht = helperTarget();
+    active = Object.assign({}, active, {
+        roles: active.roles.map(r => r.name === 'helper' ? Object.assign({}, r, { target: ht }) : r)
+    });
 
     tickCache[room.name] = active;
     return active;
