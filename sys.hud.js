@@ -31,20 +31,28 @@ module.exports = {
         }
         lines.push(parts.join(' '));
 
-        const hostiles = room.find(FIND_HOSTILE_CREEPS);
+        const foreignCreeps = room.find(FIND_HOSTILE_CREEPS);
+        const hostiles = foreignCreeps.filter(c => !config.allies.includes(c.owner.username));
+        const allies = foreignCreeps.filter(c => config.allies.includes(c.owner.username));
         if (hostiles.length > 0) {
             const users = [...new Set(hostiles.map(h => h.owner.username))];
             lines.push(`THREATS: ${hostiles.length} (${users.join(', ')})`);
+        }
+        if (allies.length > 0) {
+            const users = [...new Set(allies.map(a => a.owner.username))];
+            lines.push(`ALLIES: ${allies.length} (${users.join(', ')})`);
         }
 
         const x = 1;
         let y = 1;
         const style = { align: 'left', font: '0.6 monospace', color: '#00ff88', opacity: 0.8 };
         const warnStyle = { align: 'left', font: '0.6 monospace', color: '#ff4444', opacity: 0.9 };
+        const allyStyle = { align: 'left', font: '0.6 monospace', color: '#38bdf8', opacity: 0.8 };
 
         for (const line of lines) {
             const isWarn = line.startsWith('THREATS') || line.startsWith('SAFE MODE');
-            vis.text(line, x, y, isWarn ? warnStyle : style);
+            const isAlly = line.startsWith('ALLIES');
+            vis.text(line, x, y, isWarn ? warnStyle : isAlly ? allyStyle : style);
             y += 0.8;
         }
 
