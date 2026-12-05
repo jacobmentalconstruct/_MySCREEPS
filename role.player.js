@@ -1,7 +1,7 @@
 /**
  * Module: role.player
  * Responsibility: Executes one bounded movement task for an individually controlled creep and reports its outcome from observed state.
- * How to use: Registered under the 'player' role in main.js. Call tick() once per tick. Drive from the console with pGoto(x, y), pStop(), pStatus().
+ * How to use: Registered under the 'player' role in main.js. Call tick() once per tick. Drive from the console with pGoto(x, y), pStop(), pStatus(). Observe with pTraceStart(), pTrace(), pTraceStop().
  */
 const config = require('config');
 
@@ -54,6 +54,147 @@ function finish(mem, state, reason) {
     mem.task = null;
 }
 
+// --- Observation -----------------------------------------------------------
+// An opt-in, bounded trace of player task execution. The observer reads
+// outcomes; it never participates in the decisions it records. When no
+// session is active, every call below is one property check and an early
+// return — see tools/TRANCHE_A.md for the measured cost of that path.
+//
+// Contract: each sample separates the tick an engine result was SUBMITTED
+// (engineResultTick) from the tick a position is OBSERVED. An OK recorded at
+// tick N is not evidence that movement happened at tick N — the consequence,
+// if any, shows up as a position change in the following sample.
+
+const DEFAULT_TRACE_CAPACITY = 200;
+const POST_TERMINAL_WINDOW = 5;
+
+function pushSample(trace, sample) {
+    trace.samples.push(sample);
+    if (trace.firstRetainedTick === null) trace.firstRetainedTick = sample.tick;
+    trace.lastRetainedTick = sample.tick;
+
+    if (trace.samples.length > trace.capacity) {
+        trace.samples.shift();
+        trace.discarded += 1;
+        trace.firstRetainedTick = trace.samples[0].tick;
+    }
+
+    if (sample.state !== 'active') {
+        if (trace.terminalAt === null) trace.terminalAt = sample.tick;
+        if (sample.tick - trace.terminalAt >= POST_TERMINAL_WINDOW) {
+            trace.active = false;
+        }
+    }
+}
+
+function recordSample(mem, creep, task) {
+    const trace = mem.trace;
+    if (!trace || !trace.active) return;
+
+    const dest = { x: task.x, y: task.y };
+    let occupants = null;
+    if (typeof creep.room.lookForAt === 'function') {
+        occupants = creep.room.lookForAt(LOOK_CREEPS, dest.x, dest.y)
+            .map((c) => c.name)
+            .filter((n) => n !== creep.name);
+    }
+
+    pushSample(trace, {
+        tick: Game.time,
+        creep: creep.name,
+        room: creep.room.name,
+        pos: { x: creep.pos.x, y: creep.pos.y },
+        dest: dest,
+        range: Math.max(Math.abs(creep.pos.x - dest.x), Math.abs(creep.pos.y - dest.y)),
+        state: task.state,
+        reason: task.reason || '',
+        // null unless something was submitted THIS tick — never the stale
+        // result of a previous tick's submission.
+        engineResult: task.submittedThisTick ? resultName(task.lastResult) : null,
+        engineResultTick: task.submittedThisTick ? Game.time : null,
+        lastMoveTick: task.lastMoveTick,
+        destOccupants: occupants
+    });
+}
+
+function recordBodyLossSample(mem, task) {
+    const trace = mem.trace;
+    if (!trace || !trace.active) return;
+
+    pushSample(trace, {
+        tick: Game.time,
+        creep: mem.creep,
+        room: null,
+        pos: task.posBefore || null,
+        dest: { x: task.x, y: task.y },
+        range: null,
+        state: task.state,
+        reason: task.reason || '',
+        engineResult: null,
+        engineResultTick: null,
+        lastMoveTick: task.lastMoveTick,
+        destOccupants: null,
+        note: 'body-lost: position is last known, not freshly observed this tick'
+    });
+}
+
+// --- Execution ---------------------------------------------------------------
+
+function executeTask(mem, creep, task) {
+    task.submittedThisTick = false;
+
+    // Observe displacement since the intent submitted last tick. Actual
+    // movement is the progress measure; range to target is not, because a
+    // legitimate detour increases range while making real progress.
+    if (task.posBefore &&
+        (task.posBefore.x !== creep.pos.x || task.posBefore.y !== creep.pos.y)) {
+        task.lastMoveTick = Game.time;
+    }
+
+    // Predicate before stall and deadline, so arriving on the final tick
+    // counts as completion. Completion asserts an observed condition, not
+    // an observed change: a creep already here has completed without moving.
+    if (creep.pos.x === task.x && creep.pos.y === task.y) {
+        finish(mem, 'complete', 'arrived');
+        return;
+    }
+
+    if (!can(creep, task.type)) {
+        finish(mem, 'failed', 'capability');
+        return;
+    }
+
+    if (Game.time >= task.deadline) {
+        finish(mem, 'failed', 'deadline');
+        return;
+    }
+
+    // A MOVE-only body generates no fatigue weight, so a stall here is
+    // unambiguously obstruction. A loaded body would also stall while
+    // waiting out ERR_TIRED, which this does not yet distinguish — see
+    // TRANCHE_A.md, deferred conditions.
+    if (Game.time - task.lastMoveTick >= PATIENCE) {
+        finish(mem, 'failed', 'blocked');
+        return;
+    }
+
+    // Submit, and retain what is needed to judge the consequence next tick.
+    // An OK here establishes acceptance only. It never establishes arrival.
+    task.posBefore = { x: creep.pos.x, y: creep.pos.y };
+    task.lastResult = creep.moveTo(
+        new RoomPosition(task.x, task.y, creep.room.name),
+        {
+            ignoreCreeps: task.ignoreCreeps === true,
+            visualizePathStyle: { stroke: '#00ffff' }
+        }
+    );
+    task.submittedThisTick = true;
+
+    if (task.lastResult === ERR_NO_PATH) {
+        finish(mem, 'failed', 'no-path');
+    }
+}
+
 module.exports = {
     /**
      * Reconciles a task whose assigned body no longer exists. Must run every
@@ -63,7 +204,9 @@ module.exports = {
         const mem = store();
         if (!mem.task) return;
         if (mem.creep && !Game.creeps[mem.creep]) {
+            const task = mem.task;
             finish(mem, 'failed', 'body-lost');
+            recordBodyLossSample(mem, task);
         }
     },
 
@@ -79,55 +222,8 @@ module.exports = {
         const task = mem.task;
         if (!task) return;
 
-        // Observe displacement since the intent submitted last tick. Actual
-        // movement is the progress measure; range to target is not, because a
-        // legitimate detour increases range while making real progress.
-        if (task.posBefore &&
-            (task.posBefore.x !== creep.pos.x || task.posBefore.y !== creep.pos.y)) {
-            task.lastMoveTick = Game.time;
-        }
-
-        // Predicate before stall and deadline, so arriving on the final tick
-        // counts as completion. Completion asserts an observed condition, not
-        // an observed change: a creep already here has completed without moving.
-        if (creep.pos.x === task.x && creep.pos.y === task.y) {
-            finish(mem, 'complete', 'arrived');
-            return;
-        }
-
-        if (!can(creep, task.type)) {
-            finish(mem, 'failed', 'capability');
-            return;
-        }
-
-        if (Game.time >= task.deadline) {
-            finish(mem, 'failed', 'deadline');
-            return;
-        }
-
-        // A MOVE-only body generates no fatigue weight, so a stall here is
-        // unambiguously obstruction. A loaded body would also stall while
-        // waiting out ERR_TIRED, which this does not yet distinguish — see
-        // TRANCHE_A.md, deferred conditions.
-        if (Game.time - task.lastMoveTick >= PATIENCE) {
-            finish(mem, 'failed', 'blocked');
-            return;
-        }
-
-        // Submit, and retain what is needed to judge the consequence next tick.
-        // An OK here establishes acceptance only. It never establishes arrival.
-        task.posBefore = { x: creep.pos.x, y: creep.pos.y };
-        task.lastResult = creep.moveTo(
-            new RoomPosition(task.x, task.y, creep.room.name),
-            {
-                ignoreCreeps: task.ignoreCreeps === true,
-                visualizePathStyle: { stroke: '#00ffff' }
-            }
-        );
-
-        if (task.lastResult === ERR_NO_PATH) {
-            finish(mem, 'failed', 'no-path');
-        }
+        executeTask(mem, creep, task);
+        recordSample(mem, creep, task);
     }
 };
 
@@ -208,4 +304,45 @@ global.pStatus = function () {
     }
 
     return lines.join('\n');
+};
+
+global.pTraceStart = function (capacity) {
+    const mem = store();
+    mem.trace = {
+        active: true,
+        capacity: (Number.isInteger(capacity) && capacity > 0) ? capacity : DEFAULT_TRACE_CAPACITY,
+        samples: [],
+        discarded: 0,
+        firstRetainedTick: null,
+        lastRetainedTick: null,
+        terminalAt: null,
+        startedTick: Game.time
+    };
+    return `Trace session started tick ${Game.time}, capacity ${mem.trace.capacity}. ` +
+           'Prior evidence discarded.';
+};
+
+global.pTraceStop = function () {
+    const mem = store();
+    if (!mem.trace) return 'No trace session.';
+    mem.trace.active = false;
+    return `Trace stopped tick ${Game.time}. ` +
+           `${mem.trace.samples.length} samples retained, ${mem.trace.discarded} discarded.`;
+};
+
+global.pTrace = function () {
+    const mem = store();
+    if (!mem.trace) return 'No trace session. Call pTraceStart() first.';
+    const t = mem.trace;
+    return JSON.stringify({
+        active: t.active,
+        capacity: t.capacity,
+        startedTick: t.startedTick,
+        retainedCount: t.samples.length,
+        discardedCount: t.discarded,
+        firstRetainedTick: t.firstRetainedTick,
+        lastRetainedTick: t.lastRetainedTick,
+        truncated: t.discarded > 0,
+        samples: t.samples
+    }, null, 2);
 };

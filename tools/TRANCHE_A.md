@@ -261,6 +261,100 @@ The larger architecture becomes credible only once that primitive holds.
 
 ---
 
+## Verification status
+
+Authorized and implemented: the executor and hazard fixes, then the
+deterministic suite and live observer, in that order — see branch history
+for commit identifiers.
+
+This section is the single place that distinguishes three different claims.
+Do not read "implemented" or "tests pass" as "accepted" — they are not the
+same claim, and conflating them is exactly the failure this tranche exists to
+prevent at the engine level.
+
+### Deterministically verified
+
+Run from the repository root:
+
+```
+PowerShell:  $env:NODE_PATH = "."; node test/acceptance.js
+bash:        NODE_PATH=. node test/acceptance.js
+```
+
+27 assertions, exit 0 iff all pass; a failing assertion produces exit 1.
+Covers: workforce classification; **A9** — H2 and H3 consumer paths, both
+with a negative control; **A2** — dispatch isolation, driving the real
+`main.loop()` with a property-recording creep, with a positive control;
+invalid task parameters; **A4** — already-satisfied objective; **A7** —
+cancellation; **A8** (fixture variant only) — body loss while a task is
+active. Two safeguards guard the suite's own fixtures: the
+per-room-name epoch cache (a case that doesn't advance `Game.time` silently
+inherits the prior case's answer) and fixture realism (an empty `FIND_SOURCES`
+changes a real spawner decision, not just a number).
+
+This establishes that the production *decision* code is correct. It does not
+and cannot establish that `creep.moveTo()` produces real displacement in the
+live engine — no amount of mocking reaches that claim.
+
+### Requires live observation
+
+Use `pTraceStart()` / `pTrace()` / `pTraceStop()` in the game console
+alongside `pGoto`/`pStop`/`pStatus`. Each sample separates the tick an engine
+result was *submitted* from the tick a position is *observed* — an `OK`
+recorded at tick N is never evidence that movement happened at tick N.
+
+| Condition | Procedure |
+|---|---|
+| A3 — displacement, arrival | `pTraceStart(); pGoto(x,y)`; wait; `pTrace()` |
+| A5 — accepted but ineffective | `pTraceStart(); pGoto(minerX, minerY, true)`; wait past patience; `pTrace()` — expect `engineResult: "OK"` repeating while `lastMoveTick` stays fixed, ending `failed/blocked` |
+| A6 — legitimate detour | `pTraceStart(); pGoto(x,y)` across a wall segment; `pTrace()` — expect `range` to rise before `complete/arrived` |
+| A1, A10 — acquisition, colony continuity | `pStatus()`, `intel()` before/after |
+| A8 — body loss, live variant | Natural expiry (~1500 ticks); `pStatus()` / `pTrace()` after. The deterministic fixture above covers the mechanism but not a real death. |
+
+Reaching tranche A's conclusion requires A5 specifically. The deterministic
+suite and the observer are fully implemented, as they now are, before that
+live condition has actually been exercised — implementation completion is not
+live acceptance.
+
+### Deferred, not failing
+
+`ERR_TIRED` handling is unverified by design: a MOVE-only body cannot
+generate fatigue, so no live case can reach it and no fixture would test
+anything but a mock's fidelity. Revisit when a body carrying WORK, loaded
+CARRY, or other fatigue-generating parts gives a concrete reason to.
+
+### Measured costs
+
+Node proxy benchmark (not Screeps CPU — Screeps meters isolate execution
+time, which this cannot reproduce outside the engine):
+
+| | Node proxy, ns/call |
+|---|---|
+| `run()`, tracing active | ~1400–1500 |
+| `run()`, tracing disabled | ~580–610 |
+| Delta attributable to the observer | ~800–950 |
+
+Serialized trace: ~410 bytes/sample observed; ~80 KiB extrapolated at the
+200-sample default capacity, against the account's ~2 MB Memory budget.
+
+For the authoritative figure, measure in the game console:
+
+```js
+pTraceStop();
+let a = Game.cpu.getUsed();
+require('role.player').run(Game.creeps[Memory.player.creep]);
+console.log('disabled:', Game.cpu.getUsed() - a);
+
+pTraceStart();
+a = Game.cpu.getUsed();
+require('role.player').run(Game.creeps[Memory.player.creep]);
+console.log('active:', Game.cpu.getUsed() - a);
+```
+
+Not yet run against the live account. The Node figures bound the order of
+magnitude; they are not a substitute for this.
+
 ## Authorization gate
 
-Declared, not commissioned. No implementation begins without explicit approval.
+Authorized and implemented. Live acceptance (A3, A5, A6, A8 live variant,
+A10) remains the operator's to run — see "Verification status" above.

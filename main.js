@@ -90,6 +90,9 @@ global.help = function () {
         'pGoto(x,y,true)    Same, ignoring creeps when pathing',
         'pStop()            Cancel the active player task',
         'pStatus()          Player body, task state, last outcome',
+        'pTraceStart()      Begin a bounded observation session',
+        'pTrace()           Retrieve the current trace as JSON',
+        'pTraceStop()       Stop observing (record is preserved)',
     ].join('\n');
 };
 
