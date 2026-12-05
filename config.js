@@ -3,7 +3,19 @@
  * Responsibility: Centralizes ally whitelists, role quotas, 550-cap creep blueprints, and 300-energy wipe-safe fallbacks.
  * How to use: Require in sys.spawner and sys.tower to read configuration without touching execution logic.
  */
+
+// Roles driven by an individual controller rather than colony automation.
+// Excluded from workforce counts so an experimental body cannot suppress
+// wipe recovery in sys.epoch or sys.spawner.
+const INDEPENDENT_ROLES = ['player'];
+
 module.exports = {
+    independentRoles: INDEPENDENT_ROLES,
+
+    isColonyCreep(creep) {
+        return !INDEPENDENT_ROLES.includes(creep.memory.role);
+    },
+
     get allyRooms() {
         return Memory.allyRooms || [];
     },

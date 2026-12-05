@@ -102,7 +102,12 @@ active -> complete | failed
 | `failed` | Terminal without achieving the objective. `reason` says why. |
 
 Reasons for `failed`: `blocked`, `deadline`, `no-path`, `body-lost`,
-`capability`, `invalid-target`, `cancelled`.
+`capability`, `cancelled`, `superseded`.
+
+A malformed order is rejected at admission and never becomes a task, so it has
+no state and needs no reason — the caller gets a message instead. `superseded`
+exists so that replacing an active task still produces an outcome for the one
+being replaced, rather than letting it disappear.
 
 Two deliberate collapses, both free:
 

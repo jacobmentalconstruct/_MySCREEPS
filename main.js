@@ -12,6 +12,7 @@ const sysIntel   = require('sys.intel');
 const sysHud     = require('sys.hud');
 const sysRoads   = require('sys.roads');
 const teamNet    = require('sys.teamnet');
+const config     = require('config');
 
 const TN_HOOKS = {
     oldNote: () => {
@@ -35,8 +36,10 @@ const TN_HOOKS = {
 global.sfx = sysAudio.toggle;
 
 const roleHauler = require('role.hauler');
+const rolePlayer = require('role.player');
 
 const roles = {
+    player:    rolePlayer,
     pioneer:   require('role.harvester'),
     miner:     require('role.miner'),
     hauler:    roleHauler,
@@ -82,6 +85,11 @@ global.help = function () {
         'Memory.allyRoom    Manual helper override (or "auto")',
         'Memory.respawnBoost  true/false for boost mode',
         'Memory.helpAlly    false to disable helpers',
+        '--- player (tranche A) ---',
+        'pGoto(x,y)         Move player body to a position',
+        'pGoto(x,y,true)    Same, ignoring creeps when pathing',
+        'pStop()            Cancel the active player task',
+        'pStatus()          Player body, task state, last outcome',
     ].join('\n');
 };
 
@@ -105,12 +113,18 @@ module.exports.loop = function () {
         sysRoads.run(primarySpawn.room);
     }
 
+    // Reconcile the player task even on ticks where its body no longer exists.
+    rolePlayer.tick();
+
     for (const creep of Object.values(Game.creeps)) {
         if (creep.memory.role === 'harvester') {
             creep.memory.role = 'hauler';
         }
-        const handler = roles[creep.memory.role] || roleHauler;
-        handler.run(creep);
+        // The hauler fallback applies to colony creeps only. Without this guard
+        // an independently controlled creep is driven by hauler logic each tick.
+        const handler = roles[creep.memory.role] ||
+            (config.isColonyCreep(creep) ? roleHauler : null);
+        if (handler) handler.run(creep);
     }
 
     try { teamNet.tnSegments(TN_HOOKS); } catch (e) { console.log('[team net] ' + e); }

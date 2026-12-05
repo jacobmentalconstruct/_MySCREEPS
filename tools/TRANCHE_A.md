@@ -71,7 +71,9 @@ active -> complete | failed
 ```
 
 `failed` reasons: `blocked`, `deadline`, `no-path`, `body-lost`, `capability`,
-`invalid-target`, `cancelled`.
+`cancelled`, `superseded`. A malformed order is rejected at admission and never
+becomes a task, so it has no state; the caller gets a message. `superseded`
+covers replacing an active task, so the replaced one still produces an outcome.
 
 ### Task record
 
@@ -126,6 +128,12 @@ and reports task state. It does not retry silently.
 
 `goto` means **exact coordinates** in this tranche, to remove any ambiguity about
 what completion asserts. Range-based arrival is a later refinement.
+
+Targets are restricted to the room interior, 1–48 rather than 0–49. The border
+ring is exit tiles: standing on one transports the creep to the adjacent room,
+after which a room-relative target would follow it there. `sys.epoch.js:126`
+already treats the interior the same way. This keeps the tranche single-room by
+construction rather than by assumption.
 
 ### Patience and deadline
 
