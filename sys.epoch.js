@@ -21,7 +21,7 @@ const EPOCHS = [
         },
         roles: [
             { name: 'miner',    target: 2, body: [WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
-            { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, MOVE, MOVE], fallback: [CARRY, CARRY, MOVE] },
+            { name: 'hauler',   target: 3, body: [CARRY, CARRY, CARRY, MOVE, MOVE], fallback: [CARRY, CARRY, MOVE] },
             { name: 'upgrader', target: 1, body: [WORK, WORK, CARRY, MOVE], fallback: [WORK, CARRY, MOVE] },
             { name: 'helper',   target: 1, body: [WORK, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
             { name: 'builder',  target: 2, body: [WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, MOVE] },
@@ -40,7 +40,7 @@ const EPOCHS = [
         },
         roles: [
             { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
-            { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'hauler',   target: 4, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
             { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
             { name: 'upgrader', target: 2, body: [WORK, WORK, WORK, CARRY, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
             { name: 'builder',  target: 2, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
@@ -59,7 +59,7 @@ const EPOCHS = [
         },
         roles: [
             { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
-            { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'hauler',   target: 4, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
             { name: 'builder',  target: 2, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
             { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
             { name: 'upgrader', target: 1, body: [WORK, WORK, WORK, CARRY, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
@@ -78,7 +78,7 @@ const EPOCHS = [
         },
         roles: [
             { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
-            { name: 'hauler',   target: 2, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'hauler',   target: 4, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
             { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
             { name: 'upgrader', target: 2, body: [WORK, WORK, WORK, WORK, WORK, CARRY, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
             { name: 'builder',  target: 1, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
@@ -109,6 +109,38 @@ function helperTarget() {
 
 let tickCache = {};
 let cacheTime = -1;
+
+function minerTarget(room) {
+    const sources = room.find(FIND_SOURCES);
+    const cap = room.energyCapacityAvailable;
+    if (cap >= 550) return sources.length;
+    let total = 0;
+    const terrain = room.getTerrain();
+    for (const source of sources) {
+        let openTiles = 0;
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                if (dx === 0 && dy === 0) continue;
+                const x = source.pos.x + dx;
+                const y = source.pos.y + dy;
+                if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+                if (terrain.get(x, y) !== TERRAIN_MASK_WALL) openTiles++;
+            }
+        }
+        const workParts = cap >= 300 ? 2 : 1;
+        const minersNeeded = Math.min(Math.ceil(10 / (workParts * 2)), openTiles);
+        total += minersNeeded;
+    }
+    return total;
+}
+
+function controllerBoxEnergy(room) {
+    if (!room.controller) return 0;
+    const box = room.controller.pos.findInRange(FIND_STRUCTURES, 3, {
+        filter: s => s.structureType === STRUCTURE_CONTAINER
+    })[0];
+    return box ? box.store[RESOURCE_ENERGY] : 0;
+}
 
 function buildContext(room) {
     const creeps = Object.values(Game.creeps);
@@ -141,7 +173,8 @@ function buildContext(room) {
         downgradeCritical,
         respawnProtected,
         rcl: ctrl ? ctrl.level : 1,
-        cap: room.energyCapacityAvailable
+        cap: room.energyCapacityAvailable,
+        boxEnergy: controllerBoxEnergy(room)
     };
 }
 
@@ -217,8 +250,10 @@ function resolve(room) {
     }
 
     if (ctx.respawnProtected && ctx.creeps > 0) {
+        const boomExtra = 2 + Math.floor(Math.max(0, ctx.boxEnergy - 1000) / 500);
+        const boomCap = 9;
         const boosted = active.roles.map(r => {
-            if (r.name === 'upgrader') return Object.assign({}, r, { target: r.target + 2 });
+            if (r.name === 'upgrader') return Object.assign({}, r, { target: Math.min(r.target + boomExtra, boomCap) });
             if (r.name === 'builder') return Object.assign({}, r, { target: Math.max(r.target, 2) });
             if (r.name === 'repairer') return Object.assign({}, r, { target: 0 });
             if (r.name === 'helper') return Object.assign({}, r, { target: 0 });
@@ -228,6 +263,13 @@ function resolve(room) {
             id: active.id + '_BOOST',
             roles: boosted,
             policy: Object.assign({}, active.policy, { allowHelper: false, rampartTarget: 0 })
+        });
+    }
+
+    const mt = minerTarget(room);
+    if (mt !== 2) {
+        active = Object.assign({}, active, {
+            roles: active.roles.map(r => r.name === 'miner' ? Object.assign({}, r, { target: mt }) : r)
         });
     }
 

@@ -45,13 +45,15 @@ module.exports = {
             const spawnHungry = creep.room.energyAvailable < creep.room.energyCapacityAvailable;
             const minTake = spawnHungry ? 20 : 50;
 
-            // 1. Pick up dropped energy piles left by drop-miners
-            const dropped = creep.pos.findClosestByPath(FIND_DROPPED_RESOURCES, {
+            // 1. Pick up biggest dropped energy pile first
+            const dropped = creep.room.find(FIND_DROPPED_RESOURCES, {
                 filter: (r) => r.resourceType === RESOURCE_ENERGY && r.amount >= minTake
             });
-            if (dropped) {
-                if (creep.pickup(dropped) === ERR_NOT_IN_RANGE) {
-                    logistics.moveTo(creep, dropped, { visualizePathStyle: { stroke: '#ffaa00' } });
+            if (dropped.length > 0) {
+                dropped.sort((a, b) => b.amount - a.amount);
+                const target = dropped[0];
+                if (creep.pickup(target) === ERR_NOT_IN_RANGE) {
+                    logistics.moveTo(creep, target, { visualizePathStyle: { stroke: '#ffaa00' } });
                 }
                 return;
             }
