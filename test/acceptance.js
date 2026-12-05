@@ -571,6 +571,66 @@ section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)
         assert('observer: stopping a session freezes the retained count',
             afterStop === beforeStop, `before=${beforeStop} after=${afterStop}`);
     }
+
+    // -- Order bridge: Memory.player.order is reconciled by tick() --------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.Memory.player.order = { id: 'ord-1', type: 'goto', x: 30, y: 30 };
+        rolePlayer.tick();
+
+        assert('order bridge: a goto order creates an active task',
+            Memory.player.task && Memory.player.task.type === 'goto' &&
+            Memory.player.task.x === 30 && Memory.player.task.y === 30);
+        assert('order bridge: orderResult echoes the order id and accepts it',
+            Memory.player.orderResult.id === 'ord-1' && Memory.player.orderResult.accepted === true);
+
+        // Same order id again (e.g. a retried write): must not re-trigger the
+        // action — the already-active task is untouched, not superseded.
+        const taskIdBefore = Memory.player.task.id;
+        rolePlayer.tick();
+        assert('order bridge: a repeated order id is not reprocessed',
+            Memory.player.task.id === taskIdBefore);
+
+        // A stop order, still the same tick-granularity reconciliation path.
+        global.Memory.player.order = { id: 'ord-2', type: 'stop' };
+        rolePlayer.tick();
+        assert('order bridge: a stop order cancels the active task',
+            Memory.player.task === null && Memory.player.last.reason === 'cancelled');
+        assert('order bridge: the stop order resolves independently of the goto order',
+            Memory.player.orderResult.id === 'ord-2' && Memory.player.orderResult.accepted === true);
+
+        // Trace commands are part of the same order vocabulary.
+        global.Memory.player.order = { id: 'ord-3', type: 'trace_start', capacity: 5 };
+        rolePlayer.tick();
+        assert('order bridge: a trace_start order begins an observation session',
+            Memory.player.trace && Memory.player.trace.active === true && Memory.player.trace.capacity === 5);
+
+        global.Memory.player.order = { id: 'ord-4', type: 'trace_stop' };
+        rolePlayer.tick();
+        assert('order bridge: a trace_stop order ends the session',
+            Memory.player.trace.active === false);
+
+        // An order type outside the fixed vocabulary is rejected, not thrown.
+        global.Memory.player.order = { id: 'ord-5', type: 'nonsense' };
+        rolePlayer.tick();
+        assert('order bridge: an unrecognized order type is rejected cleanly',
+            Memory.player.orderResult.id === 'ord-5' && Memory.player.orderResult.accepted === false);
+
+        // Reconciliation happens in tick(), independent of run() ever being
+        // called for the creep this tick — matches how main.js actually
+        // sequences rolePlayer.tick() ahead of the per-creep dispatch loop.
+        global.Memory.player.order = { id: 'ord-6', type: 'goto', x: 15, y: 15 };
+        shim.nextTick();
+        rolePlayer.tick(); // no rolePlayer.run(creep) call this tick
+        assert('order bridge: an order is reconciled by tick() alone, before any run() call',
+            Memory.player.task && Memory.player.task.x === 15 && Memory.player.task.y === 15);
+    }
 }
 
 // ===========================================================================

@@ -1,0 +1,317 @@
+"""tools/player_gui.py — standalone Tkinter surface for the player
+operational primitive (tools/PLAYER_SURFACE_PROPOSAL.md).
+
+Plain script, stdlib only (tkinter). Calls the exact same functions as
+tools/player_cli.py — one implementation, two front ends. Not a service or
+daemon: run it, use it, close it.
+
+Usage:
+    python tools/player_gui.py [room] [--shard shard1]
+"""
+from __future__ import annotations
+
+import argparse
+import queue
+import sys
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+from tkinter import ttk
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import player_cli
+from screeps_api import ScreepsAuthError, ScreepsRateLimitError
+
+TILE_PX = 10
+GRID = 50
+CANVAS_PX = TILE_PX * GRID
+
+TERRAIN_COLORS = {"0": "#2b2b2b", "1": "#111111", "2": "#3a3326", "3": "#111111"}
+PLAYER_COLOR = "#00e0ff"
+DEST_COLOR = "#ffaa00"
+PENDING_COLOR = "#ff4477"
+
+
+class PlayerGUI:
+    def __init__(self, root: tk.Tk, room: str, shard: str):
+        self.root = root
+        self.shard = shard
+        self.room = room
+        self.client = player_cli.make_client(shard)
+
+        self.work_queue: queue.Queue = queue.Queue()
+        self.terrain_cache: dict[str, str] = {}
+        self.pending_dest: tuple[int, int] | None = None
+        self.last_status: dict = {}
+
+        root.title(f"Player Surface — {room}")
+
+        main = ttk.Frame(root, padding=8)
+        main.grid(row=0, column=0, sticky="nsew")
+
+        # --- Canvas -----------------------------------------------------
+        self.canvas = tk.Canvas(main, width=CANVAS_PX, height=CANVAS_PX,
+                                 background="#111111", highlightthickness=1)
+        self.canvas.grid(row=0, column=0, rowspan=6, padx=(0, 8))
+        self.canvas.bind("<Button-1>", self._on_canvas_click)
+
+        # --- Room selector ------------------------------------------------
+        top = ttk.Frame(main)
+        top.grid(row=0, column=1, sticky="ew")
+        ttk.Label(top, text="Room:").pack(side="left")
+        self.room_var = tk.StringVar(value=room)
+        ttk.Entry(top, textvariable=self.room_var, width=10).pack(side="left", padx=4)
+        ttk.Button(top, text="Load room", command=self._load_room).pack(side="left")
+
+        # --- Buttons ------------------------------------------------------
+        btns = ttk.Frame(main)
+        btns.grid(row=1, column=1, sticky="ew", pady=4)
+        ttk.Button(btns, text="Goto selected", command=self._on_goto).pack(fill="x")
+        ttk.Button(btns, text="Stop", command=self._on_stop).pack(fill="x", pady=2)
+        ttk.Button(btns, text="Refresh", command=self._on_refresh).pack(fill="x")
+        self.trace_btn = ttk.Button(btns, text="Start trace", command=self._on_trace_toggle)
+        self.trace_btn.pack(fill="x", pady=2)
+        self.ignore_creeps_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(btns, text="Ignore creeps when pathing",
+                         variable=self.ignore_creeps_var).pack(fill="x")
+
+        # --- Status panel ---------------------------------------------
+        status_frame = ttk.LabelFrame(main, text="Status")
+        status_frame.grid(row=2, column=1, sticky="ew", pady=4)
+        self.status_text = tk.Text(status_frame, width=36, height=10, state="disabled")
+        self.status_text.pack(fill="both")
+
+        # --- Feedback / command log --------------------------------------
+        log_frame = ttk.LabelFrame(main, text="Feedback")
+        log_frame.grid(row=3, column=1, sticky="nsew")
+        self.log_text = tk.Text(log_frame, width=36, height=14, state="disabled")
+        self.log_text.pack(fill="both", expand=True)
+
+        self._draw_grid()
+        self._load_room()
+        self._on_refresh()
+        self.root.after(200, self._poll_work_queue)
+
+    # --- Logging -----------------------------------------------------------
+
+    def _log(self, msg: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        self.log_text.configure(state="normal")
+        self.log_text.insert("end", f"[{ts}] {msg}\n")
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    # --- Background work ----------------------------------------------------
+    # Every network call runs off the Tk main thread so a slow request never
+    # freezes the window. Results are handed back through a thread-safe queue
+    # and applied on the main thread by _poll_work_queue (Tk is not
+    # thread-safe to touch directly from a worker thread).
+
+    def _run_async(self, fn, on_done) -> None:
+        def worker():
+            try:
+                result = fn()
+                self.work_queue.put((on_done, result, None))
+            except (player_cli.UnresolvedOrderError, ScreepsAuthError,
+                     ScreepsRateLimitError) as exc:
+                self.work_queue.put((on_done, None, str(exc)))
+            except Exception as exc:  # last resort: surface it, never crash the GUI
+                self.work_queue.put((on_done, None, f"unexpected error: {exc}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _poll_work_queue(self) -> None:
+        try:
+            while True:
+                on_done, result, error = self.work_queue.get_nowait()
+                on_done(result, error)
+        except queue.Empty:
+            pass
+        self.root.after(200, self._poll_work_queue)
+
+    # --- Terrain / canvas ----------------------------------------------------
+
+    def _draw_grid(self) -> None:
+        self.canvas.delete("terrain")
+        terrain = self.terrain_cache.get(self.room, "")
+        for i in range(GRID * GRID):
+            x, y = i % GRID, i // GRID
+            code = terrain[i] if i < len(terrain) else "0"
+            color = TERRAIN_COLORS.get(code, "#2b2b2b")
+            self.canvas.create_rectangle(
+                x * TILE_PX, y * TILE_PX, (x + 1) * TILE_PX, (y + 1) * TILE_PX,
+                fill=color, outline="", tags="terrain")
+        self._redraw_markers()
+
+    def _redraw_markers(self) -> None:
+        self.canvas.delete("marker")
+        pos = self.last_status.get("lastObservedPos")
+        if pos and pos.get("x") is not None and pos.get("room") == self.room:
+            self._draw_dot(pos["x"], pos["y"], PLAYER_COLOR, "marker")
+        task = self.last_status.get("task")
+        if task:
+            self._draw_dot(task["x"], task["y"], DEST_COLOR, "marker")
+        if self.pending_dest:
+            self._draw_dot(self.pending_dest[0], self.pending_dest[1], PENDING_COLOR, "marker")
+
+    def _draw_dot(self, x: int, y: int, color: str, tag: str) -> None:
+        cx, cy = x * TILE_PX + TILE_PX // 2, y * TILE_PX + TILE_PX // 2
+        r = TILE_PX // 2
+        self.canvas.create_oval(cx - r, cy - r, cx + r, cy + r, fill=color, outline="", tags=tag)
+
+    def _load_room(self) -> None:
+        room = self.room_var.get().strip() or self.room
+        self.room = room
+        if room in self.terrain_cache:
+            self._draw_grid()
+            return
+
+        def fetch():
+            return player_cli.terrain(room, client=self.client)
+
+        def done(result, error):
+            if error:
+                self._log(f"terrain load failed: {error}")
+                return
+            self.terrain_cache[room] = result
+            self._draw_grid()
+            self._log(f"terrain loaded for {room}")
+
+        self._run_async(fetch, done)
+
+    # --- Canvas interaction --------------------------------------------------
+
+    def _on_canvas_click(self, event: tk.Event) -> None:
+        x = max(1, min(48, event.x // TILE_PX))
+        y = max(1, min(48, event.y // TILE_PX))
+        self.pending_dest = (x, y)
+        self._redraw_markers()
+        self._log(f"Destination selected: ({x},{y}) — click Goto to send")
+
+    # --- Actions ---------------------------------------------------------
+
+    def _on_goto(self) -> None:
+        if not self.pending_dest:
+            self._log("No destination selected — click the canvas first.")
+            return
+        x, y = self.pending_dest
+        ignore_creeps = self.ignore_creeps_var.get()
+
+        def fn():
+            return player_cli.goto(x, y, ignore_creeps, client=self.client)
+
+        def done(result, error):
+            if error:
+                self._log(f"goto ({x},{y}) refused: {error}")
+                return
+            self._log(f"Order sent: {result['order']['id']} goto ({x},{y})")
+
+        self._run_async(fn, done)
+
+    def _on_stop(self) -> None:
+        def fn():
+            return player_cli.stop(client=self.client)
+
+        def done(result, error):
+            if error:
+                self._log(f"stop refused: {error}")
+                return
+            self._log(f"Order sent: {result['order']['id']} stop")
+
+        self._run_async(fn, done)
+
+    def _on_trace_toggle(self) -> None:
+        trace = self.last_status.get("_traceActive", False)
+        action = player_cli.trace_stop if trace else player_cli.trace_start
+
+        def fn():
+            return action(client=self.client)
+
+        def done(result, error):
+            if error:
+                self._log(f"trace command refused: {error}")
+                return
+            self._log(f"Order sent: {result['order']['id']} {result['order']['type']}")
+
+        self._run_async(fn, done)
+
+    def _on_refresh(self) -> None:
+        def fn():
+            status = player_cli.status(client=self.client)
+            trace = player_cli.trace(client=self.client)
+            status["_traceActive"] = bool(trace.get("active"))
+            status["_traceSummary"] = (
+                f"{len(trace.get('samples', []))} samples retained"
+                if trace.get("active") or trace.get("samples") else "no session"
+            )
+            return status
+
+        def done(result, error):
+            if error:
+                self._log(f"refresh failed: {error}")
+                return
+            self.last_status = result
+            self._render_status()
+            self._redraw_markers()
+            self.trace_btn.configure(
+                text="Stop trace" if result.get("_traceActive") else "Start trace")
+
+        self._run_async(fn, done)
+
+    # --- Status rendering ---------------------------------------------------
+
+    def _render_status(self) -> None:
+        m = self.last_status
+        age = time.strftime("%H:%M:%S")
+        lines = [f"Refreshed at {age} (read on demand, not live-streamed)", ""]
+
+        pos = m.get("lastObservedPos")
+        if pos and pos.get("x") is not None:
+            lines.append(f"Last observed: ({pos['x']},{pos['y']}) in {pos['room']}, "
+                          f"tick {pos['tick']}")
+        else:
+            lines.append("Last observed position: unknown — no trace sample yet")
+
+        task = m.get("task")
+        if task:
+            lines.append(f"Task: {task['type']} -> ({task['x']},{task['y']})  "
+                          f"state: {task['state']}")
+        else:
+            lines.append("Task: none active")
+
+        last = m.get("last")
+        if last:
+            lines.append(f"Last outcome: {last['state']}/{last['reason']}")
+
+        order = m.get("order")
+        result = m.get("orderResult")
+        if order:
+            if result and result.get("id") == order.get("id"):
+                lines.append(f"Last order: {order['type']} — resolved")
+            else:
+                lines.append(f"Last order: {order['type']} — awaiting next tick")
+
+        lines.append(f"Trace: {m.get('_traceSummary', 'no session')}")
+
+        self.status_text.configure(state="normal")
+        self.status_text.delete("1.0", "end")
+        self.status_text.insert("1.0", "\n".join(lines))
+        self.status_text.configure(state="disabled")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("room", nargs="?", default="W23S24")
+    parser.add_argument("--shard", default="shard1")
+    args = parser.parse_args()
+
+    root = tk.Tk()
+    PlayerGUI(root, args.room, args.shard)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -9,6 +9,9 @@ Security constraints (non-negotiable):
 """
 from __future__ import annotations
 
+import base64
+import gzip
+import json
 import os
 import time
 from typing import Any
@@ -70,12 +73,40 @@ class ScreepsClient:
         result = self._get("/api/user/memory-segment", params)
         return result.get("data", "") or ""
 
-    def get_user_memory(self, path: str = "") -> dict:
-        """GET /api/user/memory?shard=...&path=..."""
+    def get_user_memory(self, path: str = "") -> Any:
+        """GET /api/user/memory?shard=...&path=...
+
+        Returns the decoded value at path (or the whole Memory tree if path
+        is empty), or None if the path is unset. The raw response's "data"
+        field is "gz:<base64 of gzip of JSON.stringify(value)>" — confirmed
+        empirically (see tools/PLAYER_SURFACE_PROPOSAL.md §3), not a plain
+        JSON value, so every caller needs this decode; it is not optional.
+        """
         params: dict[str, Any] = {"shard": self.shard}
         if path:
             params["path"] = path
-        return self._get("/api/user/memory", params)
+        result = self._get("/api/user/memory", params)
+        data = result.get("data")
+        if not data:
+            return None
+        if isinstance(data, str) and data.startswith("gz:"):
+            raw = gzip.decompress(base64.b64decode(data[3:]))
+            return json.loads(raw)
+        return data
+
+    def post_user_memory(self, path: str, value: Any) -> dict:
+        """POST /api/user/memory — writes value at path.
+
+        Not applied synchronously: the engine queues it as a console-style
+        expression (Memory[path] = value) that only takes effect once the
+        account's room has actually ticked since this call — confirmed
+        empirically, not a fixed delay. value: None clears the path.
+        """
+        return self._post("/api/user/memory", {
+            "shard": self.shard,
+            "path": path,
+            "value": value,
+        })
 
     # ── Internal request machinery ────────────────────────────────────────
 

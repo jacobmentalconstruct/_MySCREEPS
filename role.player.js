@@ -254,13 +254,41 @@ function executeTask(mem, creep, task) {
     }
 }
 
+// --- Order bridge ------------------------------------------------------------
+// An order is a single instruction written to Memory.player.order by
+// something outside the console (the Python CLI/GUI bridge). It carries its
+// own id so reconciliation is idempotent: a bridge that retries a write it is
+// unsure landed will not cause the same instruction to execute twice. The
+// bridge itself — not this module — is responsible for not overwriting an
+// order it has not yet seen resolved; this module only guarantees each id it
+// sees is acted on exactly once and answered in orderResult.
+
+function reconcileOrder(mem) {
+    const order = Memory.player && Memory.player.order;
+    if (!order || !order.id || mem.lastHandledOrderId === order.id) return;
+    mem.lastHandledOrderId = order.id;
+
+    let result;
+    switch (order.type) {
+        case 'goto': result = doGoto(order.x, order.y, order.ignoreCreeps === true); break;
+        case 'stop': result = doStop(); break;
+        case 'trace_start': result = doTraceStart(order.capacity); break;
+        case 'trace_stop': result = doTraceStop(); break;
+        default: result = { accepted: false, reason: 'unknown-type', message: `Unknown order type: ${order.type}` };
+    }
+
+    mem.orderResult = Object.assign({ id: order.id, resolvedAt: Game.time }, result);
+}
+
 module.exports = {
     /**
-     * Reconciles a task whose assigned body no longer exists. Must run every
-     * tick, including ticks where run() is never called because the creep died.
+     * Reconciles a task whose assigned body no longer exists, and any pending
+     * order from the bridge. Must run every tick, including ticks where run()
+     * is never called because the creep died.
      */
     tick() {
         const mem = store();
+        reconcileOrder(mem);
         if (!mem.task) return;
         if (mem.creep && !Game.creeps[mem.creep]) {
             const task = mem.task;
@@ -291,21 +319,26 @@ module.exports = {
     }
 };
 
-global.pGoto = function (x, y, ignoreCreeps) {
+// Each do* function performs the action and returns a plain result object
+// {accepted, reason?, message, ...}, shared verbatim by the matching console
+// global (which returns only .message, preserving existing console UX) and
+// by reconcileOrder (which stores the whole object as the order's answer).
+
+function doGoto(x, y, ignoreCreeps) {
     const mem = store();
     const creep = Game.creeps[mem.creep];
     if (!creep) {
-        return 'No player body. Spawn one with memory { role: "player" }.';
+        return { accepted: false, reason: 'no-body', message: 'No player body. Spawn one with memory { role: "player" }.' };
     }
     // 1-48, not 0-49: the border ring is exit tiles. Standing on one moves the
     // creep to the adjacent room, after which the task's room-relative target
     // would follow it. sys.epoch.js:126 treats the interior the same way.
     if (!Number.isInteger(x) || !Number.isInteger(y) ||
         x < 1 || x > 48 || y < 1 || y > 48) {
-        return 'Invalid target: x and y must be integers in 1-48 (border tiles are exits).';
+        return { accepted: false, reason: 'invalid-target', message: 'Invalid target: x and y must be integers in 1-48 (border tiles are exits).' };
     }
     if (!can(creep, 'goto')) {
-        return 'Body cannot move: no active MOVE part.';
+        return { accepted: false, reason: 'capability', message: 'Body cannot move: no active MOVE part.' };
     }
 
     // Never let a task vanish without an outcome — including in the trace.
@@ -335,13 +368,17 @@ global.pGoto = function (x, y, ignoreCreeps) {
         ignoreCreeps: ignoreCreeps === true
     };
 
-    return `goto (${x},${y}) issued tick ${Game.time}, deadline ${mem.task.deadline}` +
-           (ignoreCreeps === true ? ' [ignoreCreeps]' : '');
-};
+    return {
+        accepted: true,
+        taskId: mem.task.id,
+        message: `goto (${x},${y}) issued tick ${Game.time}, deadline ${mem.task.deadline}` +
+            (ignoreCreeps === true ? ' [ignoreCreeps]' : '')
+    };
+}
 
-global.pStop = function () {
+function doStop() {
     const mem = store();
-    if (!mem.task) return 'No active task.';
+    if (!mem.task) return { accepted: false, reason: 'no-task', message: 'No active task.' };
     const task = mem.task;
     // Recorded as a failure, not a completion: the objective was not achieved.
     finish(mem, 'failed', 'cancelled');
@@ -354,7 +391,15 @@ global.pStop = function () {
         recordBodyLossSample(mem, task);
     }
 
-    return 'Task cancelled. No further movement intents will be submitted.';
+    return { accepted: true, message: 'Task cancelled. No further movement intents will be submitted.' };
+}
+
+global.pGoto = function (x, y, ignoreCreeps) {
+    return doGoto(x, y, ignoreCreeps).message;
+};
+
+global.pStop = function () {
+    return doStop().message;
 };
 
 global.pStatus = function () {
@@ -385,10 +430,17 @@ global.pStatus = function () {
         lines.push(`Last outcome: ${l.type} -> (${l.x},${l.y})  ${l.state}/${l.reason}  ended tick ${l.endedAt}`);
     }
 
+    const order = Memory.player && Memory.player.order;
+    if (order) {
+        const r = mem.orderResult;
+        const resolved = r && r.id === order.id;
+        lines.push(`Order: ${order.id}  ${order.type}  ${resolved ? `resolved: ${r.message}` : 'awaiting next tick'}`);
+    }
+
     return lines.join('\n');
 };
 
-global.pTraceStart = function (capacity) {
+function doTraceStart(capacity) {
     const mem = store();
     // Clamped, not merely defaulted: an arbitrarily large request must not
     // bypass the bound this contract is built around.
@@ -403,16 +455,31 @@ global.pTraceStart = function (capacity) {
         terminalAt: null,
         startedTick: Game.time
     };
-    return `Trace session started tick ${Game.time}, capacity ${mem.trace.capacity}. ` +
-           'Prior evidence discarded.';
+    return {
+        accepted: true,
+        capacity: mem.trace.capacity,
+        message: `Trace session started tick ${Game.time}, capacity ${mem.trace.capacity}. ` +
+            'Prior evidence discarded.'
+    };
+}
+
+function doTraceStop() {
+    const mem = store();
+    if (!mem.trace) return { accepted: false, reason: 'no-trace', message: 'No trace session.' };
+    mem.trace.active = false;
+    return {
+        accepted: true,
+        message: `Trace stopped tick ${Game.time}. ` +
+            `${mem.trace.samples.length} samples retained, ${mem.trace.discarded} discarded.`
+    };
+}
+
+global.pTraceStart = function (capacity) {
+    return doTraceStart(capacity).message;
 };
 
 global.pTraceStop = function () {
-    const mem = store();
-    if (!mem.trace) return 'No trace session.';
-    mem.trace.active = false;
-    return `Trace stopped tick ${Game.time}. ` +
-           `${mem.trace.samples.length} samples retained, ${mem.trace.discarded} discarded.`;
+    return doTraceStop().message;
 };
 
 global.pTrace = function () {

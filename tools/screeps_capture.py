@@ -27,8 +27,9 @@ def _add_tools_to_path() -> None:
 
 _add_tools_to_path()
 
-from screeps_api import ScreepsClient, ScreepsAuthError, ScreepsRateLimitError, token_from_env
+from screeps_api import ScreepsClient, ScreepsAuthError, ScreepsRateLimitError
 from screeps_entities import room_to_records, build_snapshot
+from token_source import load_token, TokenSourceError
 
 
 def _log(msg: str) -> None:
@@ -189,10 +190,10 @@ def main() -> None:
     allies = [a.strip() for a in args.allies.split(",") if a.strip()]
     output_dir = Path(args.output)
 
-    # Token from env only
+    # Token from env, falling back to capture_config.bat (see token_source.py)
     try:
-        token = token_from_env()
-    except ScreepsAuthError as exc:
+        token = load_token()
+    except TokenSourceError as exc:
         _log(f"ERROR: {exc}")
         sys.exit(1)
 

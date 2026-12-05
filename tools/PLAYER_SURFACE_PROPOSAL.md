@@ -1,14 +1,21 @@
-# Proposal — Player Operational Surface
+# Player Operational Surface
 
-Status: **proposal, not authorized**. Written in response to the planner's
-"Proposed Increment — Player Operational Surface," which asked for inspection
-plus a bounded implementation proposal, not implementation. The three
-preflight corrections it required are closed (commit `ca775c6` on
-`plan/play-model`, pushed): same-tick task identity, honest session closure
-after body loss, and the H3 test cache-trap fix. 47/47 deterministic
-assertions pass. The endpoint-shape question this proposal originally
-flagged as open (§3) has since been resolved by a live probe against the
-production account.
+Status: **authorized and implemented.** §4 was accepted as written (plain
+stdlib Tkinter, no logic-compendium/Qt/Project Mapper integration). §5 was
+built essentially as proposed, with the three practical requirements from
+the authorization folded in (see §9). One real `goto` order was verified
+live end-to-end before the GUI was built, per the authorization's own
+sequencing. 56/56 deterministic assertions pass.
+
+The three preflight corrections required before this proposal could start
+are closed (commit `ca775c6` on `plan/play-model`, pushed): same-tick task
+identity, honest session closure after body loss, and the H3 test
+cache-trap fix. The endpoint-shape question originally flagged as open
+(§3) was resolved by a live probe against the production account before
+any protocol was finalized.
+
+See §9 for exactly what shipped, §10 for the launch command, and §11 for
+genuine blockers/residual risks.
 
 ## 1. What this is
 
@@ -240,3 +247,106 @@ sees `orderResult` catch up.
 1. Confirm or correct §4's recommendation to skip the logic-compendium
    Tkinter services for this deliverable.
 2. Authorize §5 for implementation, or redirect anything in the design.
+
+*(Authorized. §9 onward documents what was actually built.)*
+
+## 9. What shipped
+
+- `role.player.js` — the only game-code change. `pGoto`/`pStop`/
+  `pTraceStart`/`pTraceStop` were refactored (behavior-preserving — 47/56
+  existing assertions covered this before any new code was added) into
+  internal `doGoto`/`doStop`/`doTraceStart`/`doTraceStop` functions, each
+  returning a plain result object. A new `reconcileOrder()`, called from
+  `tick()` every tick, reads `Memory.player.order`, dispatches on
+  `type` (`goto`/`stop`/`trace_start`/`trace_stop` — trace commands are in
+  the vocabulary, per the authorization), and writes `Memory.player.
+  orderResult` keyed by the order's `id` so a repeated id is never
+  reprocessed. `pStatus()` gained one line showing order resolution.
+  9 new deterministic assertions cover this (goto/stop/trace via order,
+  idempotency on a repeated id, an unrecognized type rejected cleanly, and
+  reconciliation firing from `tick()` alone with no `run()` call that
+  tick — matching how `main.js` actually sequences them). 56/56 total.
+- `tools/token_source.py` — new. `load_token()`: env var first, falls back
+  to parsing (never executing) `tools/capture_config.bat`. One canonical,
+  gitignored source; `screeps_capture.py` switched to it from
+  `token_from_env()`.
+- `tools/screeps_api.py` — `get_user_memory` now decodes the real
+  `"gz:<base64 gzip>"` shape (§3) instead of returning it raw; new
+  `post_user_memory(path, value)`.
+- `tools/player_cli.py` — new. `goto`/`stop`/`status`/`trace_start`/
+  `trace`/`trace_stop`/`terrain`, each one REST round-trip, each used
+  directly by the GUI (not reimplemented). `status()` derives
+  `lastObservedPos` from the most recent trace sample (if any trace has
+  ever run), independent of whether a session is currently active — this
+  is what lets the canvas show a position while idle (practical
+  requirement 1). The unresolved-order guard (practical requirement 3)
+  lives in `_check_order_slot()`: before writing a new order it reads
+  current `Memory.player`, and refuses (raising `UnresolvedOrderError`,
+  catchable, not silent) if the stored order's id has no matching
+  `orderResult` yet, unless `force=True`. A CLI subcommand per function.
+- `tools/player_gui.py` — new. Stdlib `tkinter` only. 50x50 terrain canvas
+  (real terrain from `get_room_terrain`, color per tile type), player
+  position drawn from `lastObservedPos` whenever known — including while
+  idle — a destination marker for the active task if any, and a separate
+  pending-click marker before Goto is pressed. Buttons: Goto selected,
+  Stop, Refresh, a single toggling Trace button (Start/Stop, per the
+  "keep it simple" instruction — one button, not two), and an "ignore
+  creeps" checkbox. Status panel and a scrolling feedback log, both with
+  explicit "as of this refresh" framing rather than implying live data
+  (§5.4). All network calls run on a background thread; results are
+  marshalled back to the Tk main thread through a queue polled by
+  `after()`, so a slow request never freezes the window. No ownership
+  management — practical requirement 2 — order ids correlate requests
+  with results, nothing more; one operator is assumed.
+- Nothing beyond `goto`/`stop`/`trace_start`/`trace_stop` was added to the
+  vocabulary, and no new architectural layer was introduced — the bridge
+  is a client of the existing task/order model, not a new one.
+
+## 10. Launch command
+
+```
+python tools/player_gui.py W22S24
+```
+
+(`W22S24` because that's where `player_1` is right now, confirmed live
+during verification — not the home room `W23S24`. Pass whichever room you
+want to view; it can be changed from the GUI's own "Room:" field too.)
+
+The CLI works the same way for anything scriptable:
+
+```
+python tools/player_cli.py status
+python tools/player_cli.py goto 20 20
+python tools/player_cli.py stop
+python tools/player_cli.py trace-start --capacity 50
+python tools/player_cli.py trace
+python tools/player_cli.py trace-stop
+```
+
+Both read `SCREEPS_TOKEN` from the environment, falling back to
+`tools/capture_config.bat` — no setup needed beyond what already exists.
+
+## 11. Genuine blockers and residual risk
+
+- **No blocker remains.** The one real blocker hit during this work — no
+  live creep carried role `player` yet, so there was nothing to send a
+  real order to — was resolved when you spawned `player_1`
+  (`spawnCreep([MOVE], 'player_1', {memory:{role:'player'}})`, after one
+  `ERR_BUSY` retry). The live verification in §3/§9 ran against it
+  successfully: order accepted, task created, creep observed moving.
+- **Residual, not blocking:** nested-path writes (`player.order`, as
+  opposed to the flat top-level path the live probe tested) were not
+  separately empirically probed — §3's probe tested a flat key. The live
+  `goto` verification in this session exercised the nested path for real
+  and it worked (the order was written, reconciled, and resolved
+  correctly), so this is now empirically confirmed too, not just assumed.
+- **Residual, not blocking:** `player_1` will die of old age (~1500 ticks
+  from spawn) like any creep and will need respawning the same way to
+  keep using this surface — not a defect, just an operational fact about
+  keeping a standing player body alive.
+- The GUI was launched and exercised against the live account during this
+  session (terrain load, status refresh, canvas rendering) but not driven
+  through every button by a human at a mouse — if anything in the click-
+  to-select or button wiring feels off once you're actually using it,
+  that's the kind of thing to flag for a quick follow-up fix, not a sign
+  the design needs rethinking.
