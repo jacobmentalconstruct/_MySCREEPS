@@ -1,2 +1,3 @@
-.mapper/
+.mapper/backups/
+.mapper/.venv/
 *.7z
