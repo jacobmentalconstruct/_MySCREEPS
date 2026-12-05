@@ -19,7 +19,7 @@ silently hammering the account into a rate-limit wall.
 Usage:
     python tools/player_agent.py                       # scout, llama3-groq-tool-use, forever
     python tools/player_agent.py --model qwen2.5:7b --cycles 20
-    python tools/player_agent.py --interval 300 --survey-every 3
+    python tools/player_agent.py --interval 2160 --survey-every 3
 """
 from __future__ import annotations
 
@@ -45,6 +45,22 @@ DEFAULT_LOG = str(Path(__file__).parent / "protege_log.jsonl")
 # below it -- other issuers (the GUI, the CLI, you) share the same budget.
 POST_DAILY_CAP = 240
 POST_SAFETY_MARGIN = 0.5  # never plan to use more than half the daily budget
+
+# ScreepsClient retries a failed POST up to this many times (screeps_api.py's
+# default `retries`) before giving up -- a 429 or transport error can turn
+# one logical order into several real requests against the account's quota.
+# The startup check below prices every cycle at this worst case, not at 1.
+WORST_CASE_POSTS_PER_CYCLE = 3
+
+# Bounded reconnection: stop the loop after this many consecutive cycle
+# failures rather than retrying forever and silently burning the POST
+# budget on a persistent outage.
+MAX_CONSECUTIVE_FAILURES = 5
+
+# Coordinates outside the room grid, or a malformed decision, are rejected
+# before any POST is issued -- a model-generated action is untrusted input.
+ROOM_MIN, ROOM_MAX = 0, 49
+KNOWN_ACTIONS = {"goto", "stop", "wait"}
 
 TOOLS = [
     {
@@ -134,23 +150,30 @@ def ask_ollama(model: str, system_prompt: str) -> dict[str, Any] | None:
     soft "decide what to do" phrasing was measured to sometimes produce
     plain narration instead of a tool_calls entry -- the firm instruction
     in SYSTEM_PROMPT_TEMPLATE ("respond ONLY by calling") is load-bearing,
-    not decoration.
+    not decoration. Connection/decode failures are swallowed to None (same
+    as "no tool call") rather than crashing the cycle -- Ollama being down
+    or slow for one cycle is not a reason to stop the whole loop.
     """
-    resp = httpx.post(
-        OLLAMA_URL,
-        json={
-            "model": model,
-            "stream": False,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": "Call one function now."},
-            ],
-            "tools": TOOLS,
-        },
-        timeout=120,
-    )
-    resp.raise_for_status()
-    data = resp.json()
+    try:
+        resp = httpx.post(
+            OLLAMA_URL,
+            json={
+                "model": model,
+                "stream": False,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": "Call one function now."},
+                ],
+                "tools": TOOLS,
+            },
+            timeout=120,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        print(f"Ollama call failed: {exc}", file=sys.stderr)
+        return None
+
     tool_calls = data.get("message", {}).get("tool_calls")
     if not tool_calls:
         return None
@@ -158,11 +181,39 @@ def ask_ollama(model: str, system_prompt: str) -> dict[str, Any] | None:
     return {"name": call["name"], "arguments": call.get("arguments", {})}
 
 
+def validate_decision(name: Any, args: Any) -> tuple[bool, str]:
+    """A model-generated decision is untrusted input: reject anything
+    malformed here, before it can reach a POST, rather than trusting the
+    model to only ever emit well-formed calls.
+    """
+    if name not in KNOWN_ACTIONS:
+        return False, f"unknown action {name!r}"
+    if not isinstance(args, dict):
+        return False, f"arguments must be an object, got {type(args).__name__}"
+
+    if name == "goto":
+        for key in ("x", "y"):
+            if key not in args:
+                return False, f"goto missing required field '{key}'"
+            try:
+                value = int(args[key])
+            except (TypeError, ValueError):
+                return False, f"goto.{key} must be an integer, got {args[key]!r}"
+            if not (ROOM_MIN <= value <= ROOM_MAX):
+                return False, f"goto.{key}={value} out of room bounds [{ROOM_MIN},{ROOM_MAX}]"
+
+    return True, ""
+
+
 def _log(path: str, entry: dict[str, Any]) -> None:
     entry = dict(entry)
     entry["loggedAt"] = int(time.time())
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry) + "\n")
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+    except OSError as exc:
+        print(f"Warning: could not write to log {path}: {exc}", file=sys.stderr)
 
 
 def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
@@ -204,6 +255,12 @@ def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
     name, args = decision["name"], decision["arguments"]
     print(f"[{cycle}] Decision: {name}({args})")
 
+    ok, reason = validate_decision(name, args)
+    if not ok:
+        print(f"[{cycle}] Rejected malformed decision: {reason}")
+        _log(log_path, {"cycle": cycle, "event": "rejected-decision", "action": name, "args": args, "reason": reason})
+        return
+
     if name == "goto":
         r = player_cli.goto(int(args["x"]), int(args["y"]), client=client, target=target, force=True)
     elif name == "stop":
@@ -222,19 +279,26 @@ def main() -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--shard", default="shard1")
     parser.add_argument("--cycles", type=int, default=0, help="0 = run forever")
-    parser.add_argument("--interval", type=float, default=600,
-                         help="Seconds between cycles (default 600 = 10 min).")
+    parser.add_argument("--interval", type=float, default=2160,
+                         help="Seconds between cycles (default 2160 = 36 min; "
+                              "priced against the worst case of every cycle "
+                              "exhausting its POST retries, not just 1 POST).")
     parser.add_argument("--survey-every", type=int, default=3,
                          help="Re-survey every N cycles instead of every cycle (default 3).")
     parser.add_argument("--log", default=DEFAULT_LOG)
     args = parser.parse_args()
 
-    # Every cycle issues at most one POST (either a survey or an action).
-    posts_per_day = (86400 / args.interval)
+    # Priced at the worst case -- every cycle's order exhausting its POST
+    # retries (ScreepsClient's default retries=3) -- not at the optimistic
+    # case of exactly one POST per cycle. A persistent 429/transport issue
+    # could otherwise burn through the daily quota far faster than a naive
+    # per-cycle estimate would suggest.
+    posts_per_day = (86400 / args.interval) * WORST_CASE_POSTS_PER_CYCLE
     if posts_per_day > POST_DAILY_CAP * POST_SAFETY_MARGIN:
-        max_interval = 86400 / (POST_DAILY_CAP * POST_SAFETY_MARGIN)
+        max_interval = 86400 * WORST_CASE_POSTS_PER_CYCLE / (POST_DAILY_CAP * POST_SAFETY_MARGIN)
         print(
-            f"ERROR: --interval {args.interval}s would sustain ~{posts_per_day:.0f} POSTs/day, "
+            f"ERROR: --interval {args.interval}s could sustain up to ~{posts_per_day:.0f} POSTs/day "
+            f"in the worst case ({WORST_CASE_POSTS_PER_CYCLE} retries/cycle), "
             f"over half the account's {POST_DAILY_CAP}/day cap (other issuers share this budget). "
             f"Use --interval {max_interval:.0f} or higher.",
             file=sys.stderr,
@@ -243,14 +307,27 @@ def main() -> int:
 
     client = player_cli.make_client(args.shard)
     cycle = 0
+    consecutive_failures = 0
     try:
         while args.cycles == 0 or cycle < args.cycles:
             try:
                 run_cycle(client, args.target, args.model, cycle, args.survey_every, args.log)
+                consecutive_failures = 0
             except (ScreepsAuthError, ScreepsRateLimitError) as exc:
                 print(f"[{cycle}] ERROR: {exc}", file=sys.stderr)
+                consecutive_failures += 1
             except player_cli.UnresolvedOrderError as exc:
                 print(f"[{cycle}] {exc}")
+                consecutive_failures = 0  # not a failure, just a skipped cycle
+
+            if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                print(
+                    f"Stopping after {consecutive_failures} consecutive failures -- "
+                    f"a persistent issue, not a transient one.",
+                    file=sys.stderr,
+                )
+                return 1
+
             cycle += 1
             if args.cycles == 0 or cycle < args.cycles:
                 time.sleep(args.interval)
