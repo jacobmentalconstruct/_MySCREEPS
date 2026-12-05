@@ -5,6 +5,7 @@
  */
 const logistics    = require('lib.logistics');
 const roleUpgrader = require('role.upgrader');
+const sysEpoch     = require('sys.epoch');
 const audio        = require('sys.audio');
 
 module.exports = {
@@ -18,11 +19,15 @@ module.exports = {
         logistics.updateState(creep);
 
         if (creep.memory.working) {
-            const critical = sites.filter((s) =>
-                s.structureType === STRUCTURE_EXTENSION ||
-                s.structureType === STRUCTURE_CONTAINER
-            );
-            const pool = critical.length > 0 ? critical : sites;
+            const priority = sysEpoch.getPolicy(creep.room).buildPriority || [];
+            let pool = sites;
+            for (const type of priority) {
+                const tier = sites.filter((s) => s.structureType === type);
+                if (tier.length > 0) {
+                    pool = tier;
+                    break;
+                }
+            }
             const target = creep.pos.findClosestByPath(pool);
 
             if (target) {

@@ -5,14 +5,20 @@
  */
 const logistics   = require('lib.logistics');
 const roleBuilder = require('role.builder');
+const sysEpoch    = require('sys.epoch');
 const audio       = require('sys.audio');
+
+const CORE_TYPES = [STRUCTURE_SPAWN, STRUCTURE_TOWER, STRUCTURE_EXTENSION];
 
 module.exports = {
     run(creep) {
+        const rampartCap = sysEpoch.getPolicy(creep.room).rampartTarget || 0;
         const damaged = creep.room.find(FIND_STRUCTURES, {
-            filter: (s) => (s.structureType === STRUCTURE_ROAD ||
-                            s.structureType === STRUCTURE_CONTAINER) &&
-                           s.hits < s.hitsMax * 0.8
+            filter: (s) => {
+                if (CORE_TYPES.includes(s.structureType)) return s.hits < s.hitsMax;
+                if (s.structureType === STRUCTURE_RAMPART) return rampartCap > 0 && s.hits < Math.min(rampartCap, s.hitsMax);
+                return (s.structureType === STRUCTURE_ROAD || s.structureType === STRUCTURE_CONTAINER) && s.hits < s.hitsMax * 0.8;
+            }
         });
 
         if (damaged.length === 0) {

@@ -27,6 +27,39 @@ const roles = {
     upgrader:  require('role.upgrader')
 };
 
+const audioBank = require('audio.bank');
+
+global.vol = function (v) {
+    if (v === undefined) return `Volume: ${audioBank.masterVolume}`;
+    audioBank.masterVolume = v;
+    return `Volume set to ${v}`;
+};
+
+global.boost = function (on) {
+    if (on === undefined) {
+        Memory.respawnBoost = !Memory.respawnBoost;
+    } else {
+        Memory.respawnBoost = Boolean(on);
+    }
+    return `Respawn boost: ${Memory.respawnBoost ? 'ON' : 'OFF'}`;
+};
+
+global.help = function () {
+    return [
+        '=== _ScreepsBRAIN Console ===',
+        'sfx()              Toggle audio on/off',
+        'vol(0.05)          Set master volume (0-0.2)',
+        'boost()            Toggle respawn boost',
+        'intel()            Show game state snapshot',
+        'epochStatus()      Show current epoch + policy',
+        'Memory.allies      View/set ally whitelist',
+        'Memory.allyRooms   View/set helper target rooms',
+        'Memory.allyRoom    Manual helper override (or "auto")',
+        'Memory.respawnBoost  true/false for boost mode',
+        'Memory.helpAlly    false to disable helpers',
+    ].join('\n');
+};
+
 global.epochStatus = function () {
     const sp = Object.values(Game.spawns)[0];
     if (!sp) return 'No spawn';

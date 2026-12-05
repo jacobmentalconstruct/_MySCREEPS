@@ -34,7 +34,6 @@ module.exports = {
             filter: (s) => s.structureType === STRUCTURE_CONTAINER
         })[0];
 
-        // Step onto the container when free, but never skip harvesting if already adjacent to the source
         if (container && !creep.pos.isEqualTo(container.pos)) {
             const occupied = container.pos.lookFor(LOOK_CREEPS).length > 0;
             if (!occupied) {

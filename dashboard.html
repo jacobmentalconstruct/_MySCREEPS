@@ -361,6 +361,26 @@ section.collapsed .arrow { transform: rotate(-90deg); }
   margin-right: 8px;
 }
 .btn:hover { opacity: 0.9; }
+.cmd-btn {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.cmd-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-panel);
+}
+.cmd-btn.wide { margin-bottom: 6px; }
 .btn.secondary {
   background: transparent;
   color: var(--accent);
@@ -403,6 +423,45 @@ section.collapsed .arrow { transform: rotate(-90deg); }
   <div class="stat"><div class="label">Allies</div><div class="value" style="font-size:14px">via Memory.allies</div></div>
   <div class="stat"><div class="label">Epoch</div><div class="value" style="font-size:14px" id="currentEpoch">E1_BOOTSTRAP</div></div>
 </div>
+
+<!-- Console Commands -->
+<section>
+  <div class="sec-head" onclick="toggleSection(this)">
+    <h2>Console Commands</h2>
+    <span class="arrow">&#9660;</span>
+  </div>
+  <div class="sec-body">
+    <p style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Click any command to copy it to clipboard. Paste into Screeps console.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:16px;">
+      <button class="cmd-btn" onclick="copyCmd('sfx()')">Toggle Audio On/Off</button>
+      <button class="cmd-btn" onclick="copyCmd('vol(0.05)')">Set Volume (default 0.05)</button>
+      <button class="cmd-btn" onclick="copyCmd('Memory.respawnBoost = true')">Enable Respawn Boost</button>
+      <button class="cmd-btn" onclick="copyCmd('delete Memory.respawnBoost')">Disable Respawn Boost</button>
+      <button class="cmd-btn" onclick="copyCmd('intel()')">Show Game State</button>
+      <button class="cmd-btn" onclick="copyCmd('epochStatus()')">Show Epoch Status</button>
+      <button class="cmd-btn" onclick="copyCmd('help()')">List All Commands</button>
+      <button class="cmd-btn" onclick="copyCmd('Memory.helpAlly = false')">Disable Helpers</button>
+      <button class="cmd-btn" onclick="copyCmd('delete Memory.helpAlly')">Enable Helpers</button>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr;gap:8px;">
+      <div style="background:var(--bg-raised);border:1px solid var(--border);border-radius:4px;padding:12px;">
+        <div style="font-family:var(--font-mono);font-size:12px;color:var(--accent);margin-bottom:8px;">Volume Control</div>
+        <label style="font-size:12px;color:var(--text-muted);">
+          Master Volume <span id="cmdVolVal" style="font-family:var(--font-mono);color:var(--accent);">0.05</span>
+        </label>
+        <input type="range" min="0" max="0.2" step="0.005" value="0.05" id="cmdVol" oninput="updateCmdVol()">
+        <button class="btn" style="margin-top:4px;" onclick="copyCmd('vol(' + document.getElementById('cmdVol').value + ')')">Copy vol() command</button>
+      </div>
+      <div style="background:var(--bg-raised);border:1px solid var(--border);border-radius:4px;padding:12px;">
+        <div style="font-family:var(--font-mono);font-size:12px;color:var(--accent);margin-bottom:8px;">Setup Commands (run once after respawn)</div>
+        <button class="cmd-btn wide" onclick="copyCmd(`Memory.allies = ['ally1', 'ally2']`)">Set Allies</button>
+        <button class="cmd-btn wide" onclick="copyCmd(`Memory.allyRooms = ['W23S22', 'W21S23']`)">Set Ally Rooms</button>
+        <button class="cmd-btn wide" onclick="copyCmd('Memory.respawnBoost = true')">Enable Respawn Boost</button>
+      </div>
+    </div>
+    <div id="copyToast" style="display:none;position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--bg);padding:8px 16px;border-radius:4px;font-family:var(--font-mono);font-size:12px;z-index:999;">Copied!</div>
+  </div>
+</section>
 
 <!-- Respawn Boost -->
 <div style="background:rgba(78,222,128,0.08);border:1px solid rgba(78,222,128,0.25);border-radius:4px;padding:12px;margin-bottom:16px;">
@@ -658,6 +717,19 @@ function exportAudioBank() {
 }
 
 buildAudioGrid();
+
+function copyCmd(cmd) {
+  navigator.clipboard.writeText(cmd).then(() => {
+    const toast = document.getElementById('copyToast');
+    toast.textContent = 'Copied: ' + cmd;
+    toast.style.display = 'block';
+    setTimeout(() => { toast.style.display = 'none'; }, 1500);
+  });
+}
+
+function updateCmdVol() {
+  document.getElementById('cmdVolVal').textContent = parseFloat(document.getElementById('cmdVol').value).toFixed(3);
+}
 </script>
 </body>
 </html>
