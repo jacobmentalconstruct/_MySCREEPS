@@ -1,6 +1,6 @@
 # _ScreepsBRAIN
 
-Autonomous Screeps bot for Shard 1, room E59N9. Modular architecture with append-only epoch progression, ally life-support, and a browser-side Web Audio synth.
+Autonomous Screeps bot for Shard 1 (currently W23S24). Modular architecture with append-only epoch progression, ally life-support, and a browser-side Web Audio synth.
 
 ## Architecture
 
@@ -52,9 +52,9 @@ Allies are stored in `Memory.allies` (not in code) to keep player names off GitH
 Memory.allies = ['AllyName1', 'AllyName2']
 ```
 
-The helper targets `config.allyRoom` (currently E58N9). Tower heals allied creeps automatically.
+The helper targets `config.allyRoom` (defaults to W23S24, overridable via `Memory.allyRoom`). Tower heals allied creeps automatically.
 
-**Helper pathing:** E59N9 has no direct west exit to the ally room. Helpers route ~5 rooms via the north highway.
+Set the helper target room in console: `Memory.allyRoom = 'W22S24'`
 
 ## Defense
 
