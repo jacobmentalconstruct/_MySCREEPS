@@ -1,13 +1,45 @@
 /**
  * Module: role.hauler
- * Responsibility: Collects energy from the fullest source containers or dropped piles and delivers to Spawn, Extensions, Towers, and Controller containers.
+ * Responsibility: Collects energy from assigned home containers (one hauler per source) or dropped piles,
+ *   with a reservation lock so multiple haulers never converge on the same container.
  * How to use: Pass a Creep assigned the 'hauler' role into run(creep).
  */
 const logistics = require('lib.logistics');
 
+function sourceContainers(room) {
+    return room.find(FIND_STRUCTURES, {
+        filter: s => s.structureType === STRUCTURE_CONTAINER &&
+                     (!room.controller || !s.pos.inRangeTo(room.controller, 3))
+    });
+}
+
+// Assign the least-contested source container as this hauler's home.
+function assignHome(creep) {
+    const containers = sourceContainers(creep.room);
+    if (containers.length === 0) return;
+
+    const tally = {};
+    for (const c of containers) tally[c.id] = 0;
+    for (const c of Object.values(Game.creeps)) {
+        if (c.memory.role === 'hauler' && c.id !== creep.id && tally[c.memory.homeContainer] !== undefined) {
+            tally[c.memory.homeContainer]++;
+        }
+    }
+    containers.sort((a, b) => tally[a.id] - tally[b.id]);
+    creep.memory.homeContainer = containers[0].id;
+}
+
 module.exports = {
     run(creep) {
         logistics.updateState(creep);
+
+        // Release reservation when switching to delivery mode.
+        if (creep.memory.working) delete creep.memory.targetContainer;
+
+        // Invalidate home if the container was destroyed.
+        if (creep.memory.homeContainer && !Game.getObjectById(creep.memory.homeContainer)) {
+            delete creep.memory.homeContainer;
+        }
 
         if (creep.memory.working) {
             // Priority 1: Spawn and Extensions
@@ -51,25 +83,54 @@ module.exports = {
             });
             if (dropped.length > 0) {
                 dropped.sort((a, b) => b.amount - a.amount);
-                const target = dropped[0];
-                if (creep.pickup(target) === ERR_NOT_IN_RANGE) {
-                    logistics.moveTo(creep, target, { visualizePathStyle: { stroke: '#ffaa00' } });
+                if (creep.pickup(dropped[0]) === ERR_NOT_IN_RANGE) {
+                    logistics.moveTo(creep, dropped[0], { visualizePathStyle: { stroke: '#ffaa00' } });
                 }
                 return;
             }
 
-            // 2. Drain whichever non-controller container is fullest
-            const containers = creep.room.find(FIND_STRUCTURES, {
-                filter: (s) => s.structureType === STRUCTURE_CONTAINER &&
-                               s.store[RESOURCE_ENERGY] >= minTake &&
-                               (!creep.room.controller || !s.pos.inRangeTo(creep.room.controller, 3))
-            });
+            // 2. Assign home container on first run (one hauler per source container).
+            if (!creep.memory.homeContainer) assignHome(creep);
 
-            if (containers.length > 0) {
-                containers.sort((a, b) => b.store[RESOURCE_ENERGY] - a.store[RESOURCE_ENERGY]);
-                if (creep.withdraw(containers[0], RESOURCE_ENERGY) === ERR_NOT_IN_RANGE) {
-                    logistics.moveTo(creep, containers[0], { visualizePathStyle: { stroke: '#ffaa00' } });
+            // Build the set of containers already claimed by other haulers this tick.
+            const claimed = new Set(
+                Object.values(Game.creeps)
+                    .filter(c => c.memory.role === 'hauler' && c.id !== creep.id && c.memory.targetContainer)
+                    .map(c => c.memory.targetContainer)
+            );
+
+            const allSource = sourceContainers(creep.room);
+            const available = allSource.filter(s => s.store[RESOURCE_ENERGY] >= minTake);
+
+            // Pick: home first → unclaimed fallback → any with energy → low-energy fallback.
+            let pick = available.find(c => c.id === creep.memory.homeContainer) ||
+                       available.find(c => !claimed.has(c.id)) ||
+                       (available.sort((a, b) => b.store[RESOURCE_ENERGY] - a.store[RESOURCE_ENERGY]), available[0]) ||
+                       null;
+
+            // Low-energy fallback: containers just built start empty; accept any energy > 0
+            // so haulers don't freeze during the transition from drop-mining to container-mining.
+            if (!pick) {
+                const trickle = allSource.filter(s => s.store[RESOURCE_ENERGY] > 0);
+                trickle.sort((a, b) => b.store[RESOURCE_ENERGY] - a.store[RESOURCE_ENERGY]);
+                pick = trickle.find(c => c.id === creep.memory.homeContainer) ||
+                       trickle.find(c => !claimed.has(c.id)) ||
+                       trickle[0] || null;
+            }
+
+            if (pick) {
+                creep.memory.targetContainer = pick.id;
+                if (creep.withdraw(pick, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE) {
+                    logistics.moveTo(creep, pick, { visualizePathStyle: { stroke: '#ffaa00' } });
                 }
+            } else if (allSource.length > 0) {
+                // No energy anywhere yet — stay near home container so haulers are in position
+                // when miners start filling it rather than idling across the room.
+                const idle = allSource.find(c => c.id === creep.memory.homeContainer) || allSource[0];
+                if (!creep.pos.inRangeTo(idle, 1)) {
+                    logistics.moveTo(creep, idle, { visualizePathStyle: { stroke: '#555555' } });
+                }
+                delete creep.memory.targetContainer;
             }
         }
     }
