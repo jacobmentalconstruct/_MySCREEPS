@@ -1,3 +1,4 @@
 .mapper/backups/
 .mapper/.venv/
 *.7z
+tools/capture_config.bat
