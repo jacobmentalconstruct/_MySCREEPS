@@ -390,7 +390,7 @@ section.collapsed .arrow { transform: rotate(-90deg); }
 <header>
   <h1>_ScreepsBRAIN</h1>
   <span class="tag">Shard 1</span>
-  <span class="tag">E59N9</span>
+  <span class="tag">W23S24</span>
 </header>
 <p class="subtitle">Bot control overview and configuration export</p>
 
@@ -441,7 +441,7 @@ section.collapsed .arrow { transform: rotate(-90deg); }
         <tr><td class="priority-num">1</td><td class="role-name">miner</td><td>2</td><td class="body-parts">WORK WORK MOVE</td><td>Stationary drop-mining</td></tr>
         <tr><td class="priority-num">2</td><td class="role-name">hauler</td><td>2</td><td class="body-parts">CARRY CARRY CARRY MOVE MOVE</td><td>Energy logistics</td></tr>
         <tr><td class="priority-num">3</td><td class="role-name">upgrader</td><td>1</td><td class="body-parts">WORK WORK CARRY MOVE</td><td>Controller progress</td></tr>
-        <tr><td class="priority-num">4</td><td class="role-name">helper</td><td>1</td><td class="body-parts">WORK CARRY MOVE MOVE</td><td>Ally life-support (E58N9)</td></tr>
+        <tr><td class="priority-num">4</td><td class="role-name">helper</td><td>1</td><td class="body-parts">WORK CARRY MOVE MOVE</td><td>Ally life-support (via Memory.allyRoom)</td></tr>
         <tr><td class="priority-num">5</td><td class="role-name">builder</td><td>2</td><td class="body-parts">WORK CARRY CARRY MOVE MOVE</td><td>Extensions, containers</td></tr>
         <tr><td class="priority-num">6</td><td class="role-name">repairer</td><td>1</td><td class="body-parts">WORK CARRY CARRY MOVE MOVE</td><td>Decay maintenance</td></tr>
       </tbody>
@@ -460,7 +460,7 @@ section.collapsed .arrow { transform: rotate(-90deg); }
     <div class="ally-card">
       <div class="ally-entry">
         <div class="name">Ally 1</div>
-        <div class="room">E58N9 (5-room detour via north highway)</div>
+        <div class="room">Adjacent to W23S24 (set via Memory.allyRoom)</div>
         <div class="status">Helper harvesting + filling spawn.</div>
       </div>
       <div class="ally-entry">
@@ -516,6 +516,8 @@ section.collapsed .arrow { transform: rotate(-90deg); }
       <div class="mod-card sys"><div class="mname">sys.intel</div><div class="mdesc">State snapshots to Memory</div></div>
       <div class="mod-card sys"><div class="mname">sys.audio</div><div class="mdesc">Web Audio synth driver</div></div>
       <div class="mod-card sys"><div class="mname">sys.memory</div><div class="mdesc">Dead creep cleanup</div></div>
+      <div class="mod-card sys"><div class="mname">sys.hud</div><div class="mdesc">RoomVisual HUD overlay</div></div>
+      <div class="mod-card sys"><div class="mname">sys.roads</div><div class="mdesc">Auto road construction</div></div>
       <div class="mod-card lib"><div class="mname">lib.logistics</div><div class="mdesc">Energy acquire, state toggle</div></div>
       <div class="mod-card lib"><div class="mname">audio.bank</div><div class="mdesc">Sound patch definitions</div></div>
       <div class="mod-card lib"><div class="mname">config</div><div class="mdesc">Allies, bootstrap body</div></div>
@@ -550,7 +552,7 @@ section.collapsed .arrow { transform: rotate(-90deg); }
       <li><span class="dot next"></span>Controller-lock ramparts + tower shelter</li>
       <li><span class="dot later"></span>Living-battery haulers for sustained tower defense</li>
       <li><span class="dot later"></span>E5_RCL4_STORAGE epoch tier</li>
-      <li><span class="dot later"></span>Multi-room expansion beyond E58N9</li>
+      <li><span class="dot later"></span>Multi-room expansion from W23S24</li>
     </ul>
   </div>
 </section>
