@@ -21,6 +21,8 @@ Usage:
     python tools/player_cli.py trace
     python tools/player_cli.py trace-stop
     python tools/player_cli.py terrain W23S24
+    python tools/player_cli.py spawn worker
+    python tools/player_cli.py suicide
 """
 from __future__ import annotations
 
@@ -128,6 +130,39 @@ def trace_stop(force: bool = False, shard: str = "shard1",
     order = {
         "id": _new_order_id(issued_by),
         "type": "trace_stop",
+        "issuedBy": issued_by,
+        "issuedAt": int(time.time() * 1000),
+    }
+    return _issue_order(client, order, force)
+
+
+def spawn(player_type: str, force: bool = False, shard: str = "shard1",
+          client: ScreepsClient | None = None, issued_by: str = ISSUED_BY) -> dict[str, Any]:
+    """Spawns a new player body from a named template (scout/worker/hauler/
+    guard/medic — see BODY_TEMPLATES in role.player.js) and retires nothing:
+    a body is fixed for its lifetime in Screeps, so this is always
+    spawn-new, never an in-place upgrade of the current one.
+    """
+    client = client or make_client(shard)
+    order = {
+        "id": _new_order_id(issued_by),
+        "type": "spawn",
+        "playerType": player_type,
+        "issuedBy": issued_by,
+        "issuedAt": int(time.time() * 1000),
+    }
+    return _issue_order(client, order, force)
+
+
+def suicide(force: bool = False, shard: str = "shard1", client: ScreepsClient | None = None,
+            issued_by: str = ISSUED_BY) -> dict[str, Any]:
+    """Retires the current player body. The next player-role body to call
+    run() claims the now-empty Memory.player.creep slot automatically.
+    """
+    client = client or make_client(shard)
+    order = {
+        "id": _new_order_id(issued_by),
+        "type": "suicide",
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
@@ -261,6 +296,11 @@ def main() -> int:
     sub.add_parser("survey")
     sub.add_parser("survey-data")
 
+    p_spawn = sub.add_parser("spawn")
+    p_spawn.add_argument("player_type", choices=["scout", "worker", "hauler", "guard", "medic"])
+
+    sub.add_parser("suicide")
+
     args = parser.parse_args()
 
     try:
@@ -288,6 +328,12 @@ def main() -> int:
             print(f"Order sent: {r['order']['id']} survey")
         elif args.command == "survey-data":
             print(survey_data(client=client))
+        elif args.command == "spawn":
+            r = spawn(args.player_type, args.force, client=client)
+            print(f"Order sent: {r['order']['id']} spawn {args.player_type}")
+        elif args.command == "suicide":
+            r = suicide(args.force, client=client)
+            print(f"Order sent: {r['order']['id']} suicide")
     except (UnresolvedOrderError, ScreepsAuthError, ScreepsRateLimitError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

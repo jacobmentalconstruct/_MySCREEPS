@@ -1,7 +1,7 @@
 /**
  * Module: role.player
  * Responsibility: Executes one bounded movement task for an individually controlled creep and reports its outcome from observed state.
- * How to use: Registered under the 'player' role in main.js. Call tick() once per tick. Drive from the console with pGoto(x, y), pStop(), pStatus(), pSurvey(), pSurveyData(). Observe with pTraceStart(), pTrace(), pTraceStop().
+ * How to use: Registered under the 'player' role in main.js. Call tick() once per tick. Drive from the console with pGoto(x, y), pStop(), pStatus(), pSurvey(), pSurveyData(). Observe with pTraceStart(), pTrace(), pTraceStop(). Change bodies with pSpawn(type) and pSuicide() — a body is fixed for its lifetime, so trying a different one is always spawn-new/retire-old, never an in-place upgrade. Known types: scout, worker, hauler, guard, medic (BODY_TEMPLATES).
  */
 const config = require('config');
 
@@ -9,6 +9,18 @@ const config = require('config');
 // stored — they are read live from getActiveBodyparts, so a damaged creep
 // loses tasks from its available set without any bookkeeping.
 const TASK_REQUIRES = { goto: [MOVE] };
+
+// Named body templates for experimentation. A creep's body is fixed for its
+// lifetime — Screeps has no way to add parts to a live creep — so trying a
+// different shape means spawning a new body and retiring the old one, never
+// mutating one in place.
+const BODY_TEMPLATES = {
+    scout: [MOVE],
+    worker: [WORK, CARRY, MOVE],
+    hauler: [CARRY, CARRY, MOVE, MOVE],
+    guard: [ATTACK, MOVE, MOVE],
+    medic: [HEAL, MOVE]
+};
 
 // Both bounded values are starting points, not established answers. Too short
 // calls ordinary traffic terminal; too long conceals a genuine stall.
@@ -37,6 +49,17 @@ function store() {
         Memory.player = { creep: '', task: null, last: null, seq: 0 };
     }
     return Memory.player;
+}
+
+// Closes out the history entry for whichever body just died, independent of
+// whether a task was active. Memory.player (and its history) lives at the
+// Memory root, not creep.memory, specifically so this survives the body
+// that earned it — sys.memory.run() deletes Memory.creeps for the dead
+// before this ever gets a chance to run otherwise.
+function closeHistory(mem) {
+    if (!mem.history || !mem.creep) return;
+    const open = mem.history.find((h) => h.name === mem.creep && !h.diedAt);
+    if (open) open.diedAt = Game.time;
 }
 
 function can(creep, type) {
@@ -275,6 +298,8 @@ function reconcileOrder(mem) {
         case 'trace_start': result = doTraceStart(order.capacity); break;
         case 'trace_stop': result = doTraceStop(); break;
         case 'survey': result = doSurvey(); break;
+        case 'spawn': result = doSpawn(order.playerType); break;
+        case 'suicide': result = doSuicide(); break;
         default: result = { accepted: false, reason: 'unknown-type', message: `Unknown order type: ${order.type}` };
     }
 
@@ -290,6 +315,9 @@ module.exports = {
     tick() {
         const mem = store();
         reconcileOrder(mem);
+        if (mem.creep && !Game.creeps[mem.creep]) {
+            closeHistory(mem);
+        }
         if (!mem.task) return;
         if (mem.creep && !Game.creeps[mem.creep]) {
             const task = mem.task;
@@ -393,6 +421,55 @@ function doStop() {
     }
 
     return { accepted: true, message: 'Task cancelled. No further movement intents will be submitted.' };
+}
+
+// Spawns a new player body from a named template and logs it to history.
+// Does not touch the current body or mem.creep — the new creep claims the
+// slot itself, the first tick it calls run() (see run()'s "claim the slot
+// if empty or its holder is gone"), which is also how a slot recovers after
+// doSuicide() or any other death with nothing waiting to replace it.
+function doSpawn(type) {
+    const body = BODY_TEMPLATES[type];
+    if (!body) {
+        return {
+            accepted: false, reason: 'unknown-type',
+            message: `Unknown player type "${type}". Known: ${Object.keys(BODY_TEMPLATES).join(', ')}`
+        };
+    }
+
+    const spawn = Object.values(Game.spawns).find((s) => !s.spawning);
+    if (!spawn) {
+        return { accepted: false, reason: 'no-spawn', message: 'No idle spawn available.' };
+    }
+
+    const name = `player_${type}_${Game.time}`;
+    const result = spawn.spawnCreep(body, name, { memory: { role: 'player', playerType: type } });
+    if (result !== OK) {
+        return { accepted: false, reason: 'spawn-failed', message: `spawnCreep failed: ${resultName(result)}` };
+    }
+
+    const mem = store();
+    if (!mem.history) mem.history = [];
+    mem.history.push({ type: type, name: name, spawnedAt: Game.time, diedAt: null });
+
+    return { accepted: true, message: `Spawning ${type} [${body.join(',')}] as ${name}` };
+}
+
+// suicide() works on any body regardless of parts — it is always available,
+// unlike the task-bound capabilities in TASK_REQUIRES.
+function doSuicide() {
+    const mem = store();
+    const creep = Game.creeps[mem.creep];
+    if (!creep) {
+        return { accepted: false, reason: 'no-body', message: 'No player body. Spawn one with memory { role: "player" }.' };
+    }
+
+    const result = creep.suicide();
+    if (result !== OK) {
+        return { accepted: false, reason: 'suicide-failed', message: `suicide() failed: ${resultName(result)}` };
+    }
+
+    return { accepted: true, message: `${creep.name} suicided. The slot will be claimed by the next player-role body.` };
 }
 
 // A survey is a snapshot, not a task: it has no progress, no deadline, no
@@ -505,6 +582,14 @@ global.pSurveyData = function () {
     return JSON.stringify(mem.survey, null, 2);
 };
 
+global.pSpawn = function (type) {
+    return doSpawn(type).message;
+};
+
+global.pSuicide = function () {
+    return doSuicide().message;
+};
+
 global.pStatus = function () {
     const mem = store();
     const creep = Game.creeps[mem.creep];
@@ -538,6 +623,14 @@ global.pStatus = function () {
         const r = mem.orderResult;
         const resolved = r && r.id === order.id;
         lines.push(`Order: ${order.id}  ${order.type}  ${resolved ? `resolved: ${r.message}` : 'awaiting next tick'}`);
+    }
+
+    if (mem.history && mem.history.length > 0) {
+        lines.push('History:');
+        for (const h of mem.history.slice(-5)) {
+            const lifespan = h.diedAt ? `${h.diedAt - h.spawnedAt} ticks` : 'alive';
+            lines.push(`  ${h.name} (${h.type})  spawned ${h.spawnedAt}  ${lifespan}`);
+        }
     }
 
     return lines.join('\n');

@@ -95,6 +95,8 @@ global.help = function () {
         'pTraceStart()      Begin a bounded observation session',
         'pTrace()           Retrieve the current trace as JSON',
         'pTraceStop()       Stop observing (record is preserved)',
+        'pSpawn(type)       Spawn a new player body: scout/worker/hauler/guard/medic',
+        'pSuicide()         Retire the current player body (slot auto-reclaimed by the next one)',
     ].join('\n');
 };
 

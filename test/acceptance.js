@@ -634,6 +634,143 @@ section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)
 }
 
 // ===========================================================================
+section('Player body lifecycle — pSpawn/pSuicide/history (real role.player)');
+// ===========================================================================
+{
+    const rolePlayer = require('role.player');
+
+    function makeSpawnFixture(spawning) {
+        const calls = [];
+        return {
+            fixture: {
+                spawning: spawning || null,
+                spawnCreep(body, name, opts) {
+                    calls.push({ body, name, opts });
+                    return OK;
+                }
+            },
+            calls
+        };
+    }
+
+    // -- Unknown type is rejected without touching Game.spawns -------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const { fixture, calls } = makeSpawnFixture();
+        global.Game.spawns = { Spawn1: fixture };
+        global.Memory.player = { creep: '', task: null, last: null };
+
+        const msg = global.pSpawn('nonsense-type');
+        assert('pSpawn: an unknown body type is rejected',
+            /Unknown player type/.test(msg), `got "${msg}"`);
+        assert('pSpawn: an unknown body type never calls spawnCreep',
+            calls.length === 0);
+    }
+
+    // -- No idle spawn available ---------------------------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const { fixture } = makeSpawnFixture('busy');
+        global.Game.spawns = { Spawn1: fixture };
+        global.Memory.player = { creep: '', task: null, last: null };
+
+        const msg = global.pSpawn('scout');
+        assert('pSpawn: with every spawn busy, the order is refused',
+            /No idle spawn/.test(msg), `got "${msg}"`);
+    }
+
+    // -- A known type spawns with the right body and logs history -----------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const { fixture, calls } = makeSpawnFixture();
+        global.Game.spawns = { Spawn1: fixture };
+        global.Memory.player = { creep: '', task: null, last: null };
+
+        const msg = global.pSpawn('worker');
+        assert('pSpawn: a known type calls spawnCreep with that template\'s body',
+            calls.length === 1 && calls[0].body.join(',') === 'work,carry,move',
+            `got ${JSON.stringify(calls)}`);
+        assert('pSpawn: the spawned creep is memory-tagged with role and type',
+            calls[0].opts.memory.role === 'player' && calls[0].opts.memory.playerType === 'worker');
+        assert('pSpawn: reports success with the body it chose',
+            /Spawning worker/.test(msg), `got "${msg}"`);
+
+        const history = global.Memory.player.history;
+        assert('pSpawn: a history entry is logged with no death yet',
+            history && history.length === 1 && history[0].type === 'worker' && history[0].diedAt === null);
+    }
+
+    // -- pSuicide with no live body ------------------------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Game.creeps = {};
+        global.Memory.player = { creep: 'gone', task: null, last: null };
+        assert('pSuicide: with no live body, the call is refused rather than throwing',
+            /No player body/.test(global.pSuicide()));
+    }
+
+    // -- pSuicide calls creep.suicide() --------------------------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        let suicideCalled = false;
+        global.Game.creeps = {
+            player_1: { name: 'player_1', suicide: () => { suicideCalled = true; return OK; } }
+        };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+        const msg = global.pSuicide();
+        assert('pSuicide: calls creep.suicide() on the live body',
+            suicideCalled, 'suicide() was not called');
+        assert('pSuicide: reports success',
+            /suicided/.test(msg), `got "${msg}"`);
+    }
+
+    // -- tick() closes the open history entry on body loss, independent of
+    // whether a task was active (the gap task-only body-loss handling left).
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Game.creeps = {};
+        global.Memory.player = {
+            creep: 'dead_scout', task: null, last: null,
+            history: [{ type: 'scout', name: 'dead_scout', spawnedAt: shim.tick() - 50, diedAt: null }]
+        };
+        rolePlayer.tick();
+        const entry = global.Memory.player.history[0];
+        assert('tick(): a dead body\'s open history entry is closed with diedAt',
+            entry.diedAt === shim.tick(), `got ${JSON.stringify(entry)}`);
+    }
+
+    // -- The order vocabulary includes spawn/suicide, reconciled by tick() --
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const { fixture } = makeSpawnFixture();
+        global.Game.spawns = { Spawn1: fixture };
+        global.Memory.player = { creep: '', task: null, last: null };
+
+        global.Memory.player.order = { id: 'spawn-ord-1', type: 'spawn', playerType: 'guard' };
+        rolePlayer.tick();
+        assert('order bridge: a spawn order is reconciled by tick()',
+            Memory.player.orderResult.id === 'spawn-ord-1' && Memory.player.orderResult.accepted === true);
+
+        global.Game.creeps = {
+            player_g: { name: 'player_g', suicide: () => OK }
+        };
+        global.Memory.player.creep = 'player_g';
+        global.Memory.player.order = { id: 'suicide-ord-1', type: 'suicide' };
+        shim.nextTick();
+        rolePlayer.tick();
+        assert('order bridge: a suicide order is reconciled by tick()',
+            Memory.player.orderResult.id === 'suicide-ord-1' && Memory.player.orderResult.accepted === true);
+    }
+}
+
+// ===========================================================================
 section('Survey — role.player (real doSurvey, no live engine)');
 // ===========================================================================
 {
