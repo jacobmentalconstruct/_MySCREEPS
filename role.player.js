@@ -288,6 +288,8 @@ function reconcileOrder(mem) {
         case 'scan': result = doScan(); break;
         case 'spawn': result = doSpawn(order.playerType); break;
         case 'suicide': result = doSuicide(); break;
+        case 'scout': result = doScout(order.rooms, order.returnAfter); break;
+        case 'scout_cancel': result = doScoutCancel(); break;
         default: result = { accepted: false, reason: 'unknown-type', message: `Unknown order type: ${order.type}` };
     }
 
@@ -332,8 +334,9 @@ module.exports = {
             return;
         }
 
-        // No active task. If one just ended, continue its post-terminal tail
-        // (recordQuiescenceSample no-ops once the trace has closed itself).
+        // No active task. Advance an in-progress scout mission before falling
+        // through to the quiescence tail (scout may issue a new goto task).
+        if (advanceScout(mem, creep)) return;
         recordQuiescenceSample(mem, creep);
     }
 };
@@ -406,7 +409,16 @@ function doGoto(x, y, ignoreCreeps, room) {
 
 function doStop() {
     const mem = store();
-    if (!mem.task) return { accepted: false, reason: 'no-task', message: 'No active task.' };
+    // Cancel any active scout mission so it doesn't resume after the stop.
+    let scoutNote = '';
+    if (mem.scout && mem.scout.phase !== 'done') {
+        mem.scout.phase = 'done';
+        scoutNote = ' Scout mission cancelled.';
+    }
+    if (!mem.task) {
+        if (scoutNote) return { accepted: true, message: `No active task.${scoutNote}` };
+        return { accepted: false, reason: 'no-task', message: 'No active task.' };
+    }
     const task = mem.task;
     // Recorded as a failure, not a completion: the objective was not achieved.
     finish(mem, 'failed', 'cancelled');
@@ -419,7 +431,7 @@ function doStop() {
         recordBodyLossSample(mem, task);
     }
 
-    return { accepted: true, message: 'Task cancelled. No further movement intents will be submitted.' };
+    return { accepted: true, message: `Task cancelled. No further movement intents will be submitted.${scoutNote}` };
 }
 
 // Spawns a new player body from a named template and logs it to history.
@@ -533,6 +545,105 @@ function doScan() {
     mem.lastScan = { room: room.name, tick: Game.time, text: msg };
     return { accepted: true, message: msg };
 }
+
+// --- Scout mission -----------------------------------------------------------
+// A scout mission is a list of rooms to visit in order. On each tick where
+// no task is running, advanceScout() checks the current room: if the creep
+// is already there, it surveys and advances the index; otherwise it issues a
+// goto to room centre (25,25) and returns. Screeps pathfinding handles all
+// cross-room travel automatically via RoomPosition. The survey snapshot is
+// stored both in mem.survey (last survey, as usual) and in Memory.scoutLog
+// per room (persistent, board-state readable). Stop() also cancels the scout.
+
+function advanceScout(mem, creep) {
+    const sc = mem.scout;
+    if (!sc || sc.phase === 'done') return false;
+
+    const targetRoom = sc.rooms[sc.index];
+    if (targetRoom === undefined) {
+        // All rooms visited
+        sc.phase = 'done';
+        if (sc.returnAfter && sc.origin) {
+            doGoto(sc.originPos.x, sc.originPos.y, false, sc.origin);
+            return true;
+        }
+        return false;
+    }
+
+    if (creep.room.name === targetRoom) {
+        // Arrived — survey the room and persist to scoutLog
+        const snapshot = playerBody.survey(creep, Memory.allies || []);
+        mem.survey = snapshot;
+        if (!Memory.scoutLog) Memory.scoutLog = {};
+        Memory.scoutLog[targetRoom] = {
+            tick:         snapshot.tick,
+            pos:          { x: creep.pos.x, y: creep.pos.y },
+            sources:      snapshot.sources,
+            minerals:     snapshot.minerals,
+            structures:   snapshot.structures,
+            controller:   snapshot.controller,
+            hostileCount: snapshot.creeps.filter(c => c.relation === 'hostile').length,
+            exits:        snapshot.exits
+        };
+        sc.index++;
+        // Check done after increment
+        if (sc.index >= sc.rooms.length) {
+            sc.phase = 'done';
+            if (sc.returnAfter && sc.origin) {
+                doGoto(sc.originPos.x, sc.originPos.y, false, sc.origin);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    // Move toward the current target's centre; Screeps handles cross-room routing.
+    doGoto(25, 25, false, sc.rooms[sc.index]);
+    return true;
+}
+
+function doScout(rooms, returnAfter) {
+    const mem = store();
+    const creep = Game.creeps[mem.creep];
+    if (!creep) {
+        return { accepted: false, reason: 'no-body', message: 'No player body. Spawn one with memory { role: "player" }.' };
+    }
+    if (!Array.isArray(rooms) || rooms.length === 0) {
+        return { accepted: false, reason: 'invalid', message: 'rooms must be a non-empty array of room names.' };
+    }
+    mem.scout = {
+        rooms:      rooms,
+        index:      0,
+        origin:     creep.room.name,
+        originPos:  { x: creep.pos.x, y: creep.pos.y },
+        returnAfter: returnAfter === true,
+        phase:      'active',
+        startedAt:  Game.time
+    };
+    return {
+        accepted: true,
+        message: `Scout started: ${rooms.length} room(s) [${rooms.join(', ')}]${returnAfter ? ', will return to origin' : ''}`
+    };
+}
+
+function doScoutCancel() {
+    const mem = store();
+    if (!mem.scout || mem.scout.phase === 'done') {
+        return { accepted: false, reason: 'no-scout', message: 'No active scout mission.' };
+    }
+    const done = mem.scout.index;
+    const total = mem.scout.rooms.length;
+    mem.scout.phase = 'done';
+    return { accepted: true, message: `Scout cancelled after ${done}/${total} rooms.` };
+}
+
+global.pScout = function (rooms, returnAfter) {
+    return doScout(rooms, returnAfter).message;
+};
+
+global.pScoutCancel = function () {
+    return doScoutCancel().message;
+};
 
 global.pScan = function () {
     return doScan().message;

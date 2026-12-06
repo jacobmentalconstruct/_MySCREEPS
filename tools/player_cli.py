@@ -231,6 +231,44 @@ def scan(force: bool = False, shard: str = "shard1", client: ScreepsClient | Non
     return _issue_order(client, order, force, target)
 
 
+def scout(rooms: list[str], return_after: bool = False, force: bool = False,
+          shard: str = "shard1", client: ScreepsClient | None = None,
+          issued_by: str = ISSUED_BY) -> dict[str, Any]:
+    """Issues a scout mission: the player visits each room in order, surveys
+    it on arrival, persists the snapshot to Memory.scoutLog[room], then moves
+    to the next. returnAfter=True adds a final leg back to the origin position.
+    """
+    client = client or make_client(shard)
+    order = {
+        "id": _new_order_id(issued_by),
+        "type": "scout",
+        "rooms": rooms,
+        "returnAfter": return_after,
+        "issuedBy": issued_by,
+        "issuedAt": int(time.time() * 1000),
+    }
+    return _issue_order(client, order, force, "player")
+
+
+def scout_cancel(force: bool = False, shard: str = "shard1",
+                 client: ScreepsClient | None = None,
+                 issued_by: str = ISSUED_BY) -> dict[str, Any]:
+    client = client or make_client(shard)
+    order = {
+        "id": _new_order_id(issued_by),
+        "type": "scout_cancel",
+        "issuedBy": issued_by,
+        "issuedAt": int(time.time() * 1000),
+    }
+    return _issue_order(client, order, force, "player")
+
+
+def scout_log(shard: str = "shard1", client: ScreepsClient | None = None) -> dict[str, Any]:
+    """Read-only: returns the entire Memory.scoutLog dict keyed by room name."""
+    client = client or make_client(shard)
+    return client.get_user_memory("scoutLog") or {}
+
+
 def survey_data(shard: str = "shard1", client: ScreepsClient | None = None,
                  target: str = "player") -> dict[str, Any]:
     """Read-only: one GET of just the most recent survey snapshot."""

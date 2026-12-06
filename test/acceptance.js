@@ -2639,6 +2639,120 @@ section('H: Remote roles excluded from colony wipe-recovery count');
 }
 
 // ===========================================================================
+section('Scout mission — order handling (role.player reconcileOrder)');
+// ===========================================================================
+{
+    shim.nextTick();
+    shim.resetGame();
+    const rolePlayer = require('role.player');
+
+    function scoutCreep(roomName) {
+        return {
+            name: 'player_1',
+            pos: { x: 25, y: 25 },
+            ticksToLive: 1200,
+            hits: 200, hitsMax: 200, fatigue: 0,
+            body: [{ type: MOVE }],
+            store: { getCapacity: () => 0 },
+            room: {
+                name: roomName,
+                find: (type) => {
+                    if (type === FIND_SOURCES)    return [];
+                    if (type === FIND_MINERALS)   return [];
+                    if (type === FIND_STRUCTURES) return [];
+                    if (type === FIND_CREEPS)     return [{ name: 'player_1' }];
+                    return [];
+                },
+                controller: null
+            },
+            getActiveBodyparts: (t) => (t === MOVE ? 1 : 0),
+            moveTo: () => OK
+        };
+    }
+
+    // S1: scout order accepted — creates mem.scout with correct rooms/index
+    {
+        const creep = scoutCreep('W23S24');
+        global.Game.creeps = { player_1: creep };
+        global.Game.map = { describeExits: () => ({ '1': 'W23S23', '3': 'W24S24', '5': 'W23S25', '7': 'W22S24' }) };
+        global.Memory.player = { creep: 'player_1', task: null, last: null, seq: 0 };
+
+        global.Memory.player.order = {
+            id: 'test-s1', type: 'scout',
+            rooms: ['W22S24', 'W22S25'],
+            returnAfter: false
+        };
+        rolePlayer.tick();
+
+        const sc = global.Memory.player.scout;
+        assert('S1: scout order accepted — scout state created',
+            sc && sc.rooms.length === 2 && sc.index === 0 && sc.phase === 'active',
+            `got ${JSON.stringify(sc)}`);
+        assert('S1: scout order result accepted=true',
+            (global.Memory.player.orderResult || {}).accepted === true,
+            `got ${JSON.stringify(global.Memory.player.orderResult)}`);
+    }
+
+    // S2: scout order rejected with no body
+    {
+        global.Game.creeps = {};
+        global.Memory.player = { creep: null, task: null, last: null, seq: 0 };
+        global.Memory.player.order = {
+            id: 'test-s2', type: 'scout',
+            rooms: ['W22S24'], returnAfter: false
+        };
+        rolePlayer.tick();
+
+        const r = global.Memory.player.orderResult;
+        assert('S2: scout order rejected when no body',
+            r && r.accepted === false && r.reason === 'no-body',
+            `got ${JSON.stringify(r)}`);
+    }
+
+    // S3: scout_cancel cancels an active scout
+    {
+        const creep = scoutCreep('W23S24');
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = {
+            creep: 'player_1', task: null, last: null, seq: 0,
+            scout: { rooms: ['W22S24', 'W22S25'], index: 0, phase: 'active', returnAfter: false }
+        };
+        global.Memory.player.order = { id: 'test-s3', type: 'scout_cancel' };
+        rolePlayer.tick();
+
+        assert('S3: scout_cancel sets phase to done',
+            global.Memory.player.scout.phase === 'done',
+            `got ${global.Memory.player.scout.phase}`);
+        assert('S3: scout_cancel result accepted=true',
+            (global.Memory.player.orderResult || {}).accepted === true,
+            `got ${JSON.stringify(global.Memory.player.orderResult)}`);
+    }
+
+    // S4: advanceScout writes scoutLog entry when creep is in target room
+    {
+        const creep = scoutCreep('W22S24');
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = {
+            creep: 'player_1', task: null, last: null, seq: 0,
+            scout: { rooms: ['W22S24'], index: 0, phase: 'active',
+                     origin: 'W23S24', originPos: { x: 25, y: 25 }, returnAfter: false }
+        };
+        global.Memory.scoutLog = {};
+        rolePlayer.run(creep);
+
+        assert('S4: scoutLog entry written for visited room',
+            global.Memory.scoutLog && global.Memory.scoutLog['W22S24'] !== undefined,
+            `scoutLog: ${JSON.stringify(global.Memory.scoutLog)}`);
+        assert('S4: scout index advanced after visit',
+            global.Memory.player.scout.index === 1,
+            `got index ${global.Memory.player.scout.index}`);
+        assert('S4: scout phase set to done after last room',
+            global.Memory.player.scout.phase === 'done',
+            `got phase ${global.Memory.player.scout.phase}`);
+    }
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);

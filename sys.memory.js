@@ -17,7 +17,8 @@ const KNOWN_KEYS = new Set([
     'respawnBoost',
     '_spawnStats',
     '_remoteDelivered',
-    '_e6Active'
+    '_e6Active',
+    'scoutLog'
 ]);
 
 module.exports = {

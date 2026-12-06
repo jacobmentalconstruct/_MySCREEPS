@@ -252,6 +252,7 @@ class PlayerGUI:
         self.pending_dest: tuple[str, int, int] | None = None
         self.last_status: dict = {}
         self.last_survey: dict = {}
+        self.scout_rooms: list[str] = []  # ordered selection for the scout mission
 
         root.title(f"Player Surface — {room}")
         self._apply_theme(root)
@@ -315,6 +316,7 @@ class PlayerGUI:
             mini_canvas.grid(row=r, column=c)
             mini_canvas.bind("<Button-1>", lambda _e, lbl=label: self._on_mini_click(lbl))
             mini_canvas.bind("<Double-Button-1>", lambda _e, lbl=label: self._on_mini_dbl(lbl))
+            mini_canvas.bind("<Shift-Button-1>", lambda _e, lbl=label: self._on_mini_shift_click(lbl))
             self.mini_canvases[label] = mini_canvas
 
         ttk.Button(canvas_frame, text="▲", width=3,
@@ -382,6 +384,22 @@ class PlayerGUI:
             side="left", fill="x", expand=True, padx=(4, 0))
         ttk.Button(jump_frame, text="Protégé", command=lambda: self._on_jump_to("protege")).pack(
             side="left", fill="x", expand=True, padx=(4, 0))
+
+        # Scout mission: Shift+click mini-map cells to build ordered room list,
+        # then hit "Scout selected" to send the mission order.
+        ttk.Separator(colony_ops, orient="horizontal").pack(fill="x", padx=4, pady=(4, 0))
+        self.scout_label = ttk.Label(colony_ops, text="Scout rooms: none selected",
+                                      foreground=UI_ACCENT)
+        self.scout_label.pack(fill="x", padx=4, pady=(2, 0))
+        scout_btn_row = ttk.Frame(colony_ops)
+        scout_btn_row.pack(fill="x", padx=4, pady=(2, 0))
+        ttk.Button(scout_btn_row, text="Scout selected",
+                   command=self._on_scout_start).pack(side="left", fill="x", expand=True)
+        ttk.Button(scout_btn_row, text="Cancel scout",
+                   command=self._on_scout_cancel).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.return_after_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(colony_ops, text="Return to origin after scouting",
+                         variable=self.return_after_var).pack(fill="x", padx=4, pady=(0, 4))
 
         # --- Player Control (what the player body does) -------------------
         player_ctrl = ttk.LabelFrame(main, text="Player Control")
@@ -803,6 +821,28 @@ class PlayerGUI:
         self.room_var.set(room)
         self._load_room()
 
+    def _on_mini_shift_click(self, label: str) -> None:
+        room = screeps_entities.nearby_rooms(self.room).get(label) if label != "c" else self.room
+        if not room:
+            return
+        if room in self.scout_rooms:
+            self.scout_rooms.remove(room)
+            self._log(f"Scout: removed {room} ({len(self.scout_rooms)} selected)")
+        else:
+            self.scout_rooms.append(room)
+            self._log(f"Scout: added {room} #{len(self.scout_rooms)}")
+        self._update_scout_label()
+        # Redraw this cell so the yellow border updates immediately.
+        if label in self.mini_canvases and room in self.terrain_cache:
+            self._draw_mini(label, room)
+
+    def _update_scout_label(self) -> None:
+        if self.scout_rooms:
+            self.scout_label.configure(
+                text=f"Scout rooms ({len(self.scout_rooms)}): {' → '.join(self.scout_rooms)}")
+        else:
+            self.scout_label.configure(text="Scout rooms: none selected")
+
     def _on_mini_dbl(self, label: str) -> None:
         room = screeps_entities.nearby_rooms(self.room).get(label) if label != "c" else self.room
         if not room:
@@ -859,6 +899,20 @@ class PlayerGUI:
             if atlas_entry.get("hostileCreepCount"):
                 canvas.create_oval(MINI_PX - 10, 2, MINI_PX - 2, 10,
                                     fill=CREEP_COLORS["hostile"], outline="")
+
+        # Yellow border: room is in the scout selection list (number shows order).
+        if room in self.scout_rooms:
+            idx = self.scout_rooms.index(room)
+            inset = 5 if label == "c" else 2
+            canvas.create_rectangle(inset, inset, MINI_PX - inset, MINI_PX - inset,
+                                    outline="#ffdd00", width=2)
+            canvas.create_text(6, 6, text=str(idx + 1), fill="#ffdd00",
+                               font=("TkDefaultFont", 7), anchor="nw")
+
+        # Green border: this is the room currently loaded in the main canvas.
+        if label == "c":
+            canvas.create_rectangle(2, 2, MINI_PX - 2, MINI_PX - 2,
+                                    outline="#44ff88", width=2)
 
         canvas.create_text(MINI_PX // 2, MINI_PX - 6, text=room,
                             fill=UI_TEXT, font=("TkDefaultFont", 6))
@@ -1098,6 +1152,36 @@ class PlayerGUI:
             scan_text = result.get("text", "(no text)")
             self._show_scan_popup(scan_text, result.get("room", "?"), result.get("tick", "?"))
             self._log(f"Room scan captured: {result.get('room', '?')} @ tick {result.get('tick', '?')}")
+
+        self._run_async(fn, done)
+
+    def _on_scout_start(self) -> None:
+        if not self.scout_rooms:
+            self._log("Scout: no rooms selected — Shift+click mini-map cells to pick rooms.")
+            return
+        rooms = list(self.scout_rooms)
+        return_after = self.return_after_var.get()
+
+        def fn():
+            return player_cli.scout(rooms, return_after, client=self.client, issued_by="gui")
+
+        def done(result, error):
+            if error:
+                self._log(f"Scout refused: {error}")
+                return
+            self._log(f"Scout started: {result['order']['id']} — {len(rooms)} room(s): {' → '.join(rooms)}")
+
+        self._run_async(fn, done)
+
+    def _on_scout_cancel(self) -> None:
+        def fn():
+            return player_cli.scout_cancel(client=self.client, issued_by="gui")
+
+        def done(result, error):
+            if error:
+                self._log(f"Scout cancel refused: {error}")
+                return
+            self._log(f"Scout cancelled: {result['order']['id']}")
 
         self._run_async(fn, done)
 
