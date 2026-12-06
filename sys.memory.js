@@ -7,7 +7,7 @@ const KNOWN_KEYS = new Set([
     'creeps', 'rooms', 'spawns', 'flags', 'powerCreeps',
     'claimerTarget', 'claimerQuota',
     'raidTarget', 'raidQuota',
-    'remoteRoom', 'remoteMiners', 'remoteHaulers',
+    'remoteRooms',
     'maintainRoom',
     'settlerRoom', 'settlerQuota',
     'player', 'protege',

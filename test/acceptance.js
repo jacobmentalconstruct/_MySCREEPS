@@ -2898,6 +2898,112 @@ section('Multi-room colony — homeRoom scoping + settler mechanics');
 }
 
 // ===========================================================================
+section('Multi-remote mining — command API + spawner iteration');
+// ===========================================================================
+{
+    shim.nextTick();
+    shim.resetGame();
+    global.Memory.allies = [];
+
+    const main = require('main');
+
+    // R1: remote(room) adds an entry
+    global.Memory.remoteRooms = undefined;
+    global.remote('W22S24');
+    assert('R1: remote(room) adds entry to Memory.remoteRooms',
+        Array.isArray(global.Memory.remoteRooms) && global.Memory.remoteRooms.length === 1 &&
+        global.Memory.remoteRooms[0].room === 'W22S24');
+
+    // R2: remote(room) again adds a second entry (different room)
+    global.remote('W24S24');
+    assert('R2: remote() with second room gives two entries',
+        global.Memory.remoteRooms.length === 2);
+
+    // R3: remote(room, 0) removes that room only
+    global.remote('W22S24', 0);
+    assert('R3: remote(room, 0) removes only that room',
+        global.Memory.remoteRooms.length === 1 &&
+        global.Memory.remoteRooms[0].room === 'W24S24');
+
+    // R4: remote() with no args clears all
+    global.remote();
+    assert('R4: remote() clears all rooms',
+        Array.isArray(global.Memory.remoteRooms) && global.Memory.remoteRooms.length === 0);
+
+    // R5: multi-room spawner — 2 rooms, no creeps → spawns rminer for first room
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.allies = [];
+        global.Memory.remoteRooms = [
+            { room: 'W22S24', miners: 1, haulers: 2 },
+            { room: 'W24S24', miners: 1, haulers: 2 }
+        ];
+        global.Game.creeps = {};
+
+        let spawned = null;
+        const findStubR = {
+            [FIND_MY_STRUCTURES]: [],
+            [FIND_HOSTILE_CREEPS]: [],
+            [FIND_SOURCES]: [{ id: 's1', pos: { x: 15, y: 15 } }],
+            [FIND_STRUCTURES]: [],
+            [FIND_MY_CONSTRUCTION_SITES]: [],
+            [FIND_MY_SPAWNS]: [{ pos: { x: 25, y: 25 }, getRangeTo: () => 0 }]
+        };
+        const fakeSpawn = {
+            spawning: null,
+            pos: { x: 25, y: 25, getRangeTo: () => 5 },
+            room: shim.makeRoom({ name: 'W23S24', energyAvailable: 800, energyCapacityAvailable: 800, find: findStubR }),
+            spawnCreep(body, name, opts) { spawned = opts.memory; return OK; }
+        };
+        global.Game.spawns = { Spawn1: fakeSpawn };
+
+        main.loop();
+
+        assert('R5: multi-room spawner spawns rminer for first room',
+            spawned && spawned.role === 'rminer' && spawned.targetRoom === 'W22S24',
+            `got ${JSON.stringify(spawned)}`);
+    }
+
+    // R6: container placement — rminer calls createConstructionSite when no container or site
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const roleRminer = require('role.rminer');
+        let sitePlaced = null;
+        const sourcePos = { x: 20, y: 20, findInRange: (type, range, opts) => [] };
+        const fakeCreep = {
+            memory: { role: 'rminer', targetRoom: 'W22S24', homeRoom: 'W23S24', sourceId: 'src1' },
+            room: {
+                name: 'W22S24',
+                find: (type, opts) => {
+                    if (type === FIND_HOSTILE_CREEPS) return [];
+                    return [];
+                },
+                getTerrain: () => ({ get: () => 0 }),
+                createConstructionSite(x, y, type) {
+                    sitePlaced = { x, y, type };
+                    return OK;
+                }
+            },
+            pos: { x: 20, y: 21, isEqualTo: () => false },
+            harvest: () => ERR_NOT_IN_RANGE,
+            moveTo: () => OK,
+            say: () => OK
+        };
+        global.Game.getObjectById = (id) => id === 'src1'
+            ? { id: 'src1', pos: sourcePos }
+            : null;
+
+        roleRminer.run(fakeCreep);
+
+        assert('R6: rminer places container site when none exists',
+            sitePlaced !== null && sitePlaced.type === STRUCTURE_CONTAINER,
+            `sitePlaced=${JSON.stringify(sitePlaced)}`);
+    }
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);

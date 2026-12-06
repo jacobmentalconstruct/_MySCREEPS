@@ -46,6 +46,26 @@ module.exports = {
         const container = source.pos.findInRange(FIND_STRUCTURES, 1, {
             filter: s => s.structureType === STRUCTURE_CONTAINER
         })[0];
+
+        // Place a container adjacent to the source if none exists and no site is pending.
+        if (!container) {
+            const site = source.pos.findInRange(FIND_CONSTRUCTION_SITES, 1, {
+                filter: s => s.structureType === STRUCTURE_CONTAINER
+            })[0];
+            if (!site) {
+                const terrain = creep.room.getTerrain();
+                for (let dx = -1; dx <= 1; dx++) {
+                    for (let dy = -1; dy <= 1; dy++) {
+                        if (dx === 0 && dy === 0) continue;
+                        const x = source.pos.x + dx, y = source.pos.y + dy;
+                        if (x < 1 || x > 48 || y < 1 || y > 48) continue;
+                        if (terrain.get(x, y) === TERRAIN_MASK_WALL) continue;
+                        if (creep.room.createConstructionSite(x, y, STRUCTURE_CONTAINER) === OK) break;
+                    }
+                }
+            }
+        }
+
         if (container && !creep.pos.isEqualTo(container.pos)) {
             creep.moveTo(container, { visualizePathStyle: { stroke: '#ffaa00' } });
             return;

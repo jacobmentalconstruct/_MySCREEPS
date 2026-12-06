@@ -119,9 +119,10 @@ global.help = function () {
         'claim()            Stop claiming',
         'maintain("W22S25") Maintain a claimed room (auto-respawns cheap upgrader)',
         'maintain()         Stop maintaining',
-        'remote("W22S25")   Start remote mining (1 miner, 2 haulers)',
-        'remote("W22S25",2,4) Custom miner/hauler counts',
-        'remote()           Stop remote mining',
+        'remote("W22S24")   Add remote room (1 miner, 2 haulers)',
+        'remote("W22S24",2,4) Custom miner/hauler counts',
+        'remote("W22S24",0) Remove that remote room',
+        'remote()           Stop ALL remote mining',
         'settle("W22S25")   Bootstrap a new colony (auto-respawns settlers)',
         'settle("W22S25",2) Same with custom settler quota',
         'settle()           Stop settler ops',
@@ -156,15 +157,24 @@ global.claim = function (room, quota) {
 
 global.remote = function (room, miners, haulers) {
     if (!room) {
-        delete Memory.remoteRoom;
-        delete Memory.remoteMiners;
-        delete Memory.remoteHaulers;
-        return 'Remote mining OFF.';
+        Memory.remoteRooms = [];
+        return 'Remote mining OFF — all rooms cleared.';
     }
-    Memory.remoteRoom = room;
-    Memory.remoteMiners = miners || 1;
-    Memory.remoteHaulers = haulers || 2;
-    return `Remote mining ON -> ${room} (miners: ${Memory.remoteMiners}, haulers: ${Memory.remoteHaulers})`;
+    if (!Memory.remoteRooms) Memory.remoteRooms = [];
+    // remote("W22S24", 0) removes that room
+    if (miners === 0) {
+        Memory.remoteRooms = Memory.remoteRooms.filter(e => e.room !== room);
+        return `Remote mining stopped for ${room}. ${Memory.remoteRooms.length} room(s) remaining.`;
+    }
+    const existing = Memory.remoteRooms.find(e => e.room === room);
+    if (existing) {
+        if (miners !== undefined) existing.miners = miners;
+        if (haulers !== undefined) existing.haulers = haulers;
+        return `Remote mining updated → ${room} (miners: ${existing.miners}, haulers: ${existing.haulers})`;
+    }
+    const entry = { room, miners: miners || 1, haulers: haulers || 2 };
+    Memory.remoteRooms.push(entry);
+    return `Remote mining ON → ${room} (miners: ${entry.miners}, haulers: ${entry.haulers}). ${Memory.remoteRooms.length} room(s) active.`;
 };
 
 global.maintain = function (room) {
@@ -198,9 +208,13 @@ global.opsStatus = function () {
     lines.push(Memory.maintainRoom
         ? `Maintain: ON → ${Memory.maintainRoom}`
         : 'Maintain: OFF');
-    lines.push(Memory.remoteRoom
-        ? `Remote: ON → ${Memory.remoteRoom} (miners: ${Memory.remoteMiners || 1}, haulers: ${Memory.remoteHaulers || 2})`
-        : 'Remote: OFF');
+    if (Memory.remoteRooms && Memory.remoteRooms.length) {
+        for (const e of Memory.remoteRooms) {
+            lines.push(`Remote: ON → ${e.room} (miners: ${e.miners || 1}, haulers: ${e.haulers || 2})`);
+        }
+    } else {
+        lines.push('Remote: OFF');
+    }
     lines.push(Memory.settlerRoom
         ? `Settle: ON → ${Memory.settlerRoom} (quota: ${Memory.settlerQuota || 3})`
         : 'Settle: OFF');
@@ -245,7 +259,8 @@ global.telemetry = function () {
     L.push(global.epochStatus());
     L.push(global.opsStatus());
     L.push(`Memory.maintainRoom: ${Memory.maintainRoom || 'OFF'}`);
-    L.push(`Memory.remoteRoom: ${Memory.remoteRoom || 'OFF'}  miners: ${Memory.remoteMiners || '-'}  haulers: ${Memory.remoteHaulers || '-'}`);
+    const remoteList = (Memory.remoteRooms || []).map(e => `${e.room}(m${e.miners || 1}/h${e.haulers || 2})`).join(', ');
+    L.push(`Remote rooms: ${remoteList || 'OFF'}`);
 
     L.push('\n--- Creeps by role ---');
     const byRole = {};
@@ -360,9 +375,7 @@ function collectTelemetryData() {
 
     data.ops = {
         maintainRoom: Memory.maintainRoom || null,
-        remoteRoom: Memory.remoteRoom || null,
-        remoteMiners: Memory.remoteMiners || null,
-        remoteHaulers: Memory.remoteHaulers || null,
+        remoteRooms: Memory.remoteRooms || [],
         raidTarget: Memory.raidTarget || null,
         claimerTarget: Memory.claimerTarget || null
     };
@@ -464,25 +477,33 @@ module.exports.loop = function () {
         }
     }
 
-    // Auto-respawn remote miners/haulers while Memory.remoteRoom is set.
-    if (Memory.remoteRoom && homeSpawn && !homeSpawn.spawning) {
-        const rRoom = Memory.remoteRoom;
-        const mQuota = Memory.remoteMiners || 1;
-        const hQuota = Memory.remoteHaulers || 2;
-
-        const rminers = Object.values(Game.creeps).filter(c => c.memory.role === 'rminer' && c.memory.targetRoom === rRoom);
-        const activeM = rminers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
-        if (activeM.length < mQuota) {
-            homeSpawn.spawnCreep([WORK, WORK, WORK, WORK, WORK, MOVE, MOVE, MOVE], 'rminer_' + Game.time, {
-                memory: { role: 'rminer', targetRoom: rRoom, homeRoom: HOME_ROOM }
-            });
-        } else {
-            const rhaulers = Object.values(Game.creeps).filter(c => c.memory.role === 'rhauler' && c.memory.targetRoom === rRoom);
+    // Auto-respawn remote miners/haulers for all rooms in Memory.remoteRooms.
+    // Spawns at most one creep per tick; iterates rooms in order so each gets
+    // its miners before haulers, and earlier rooms get priority over later ones.
+    if (Memory.remoteRooms && Memory.remoteRooms.length && homeSpawn && !homeSpawn.spawning) {
+        outer: for (const entry of Memory.remoteRooms) {
+            const { room: rRoom, miners: mQuota = 1, haulers: hQuota = 2 } = entry;
+            const rminers = Object.values(Game.creeps).filter(
+                c => c.memory.role === 'rminer' && c.memory.targetRoom === rRoom
+            );
+            const activeM = rminers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+            if (activeM.length < mQuota) {
+                homeSpawn.spawnCreep(
+                    [WORK, WORK, WORK, WORK, WORK, MOVE, MOVE, MOVE], 'rminer_' + Game.time,
+                    { memory: { role: 'rminer', targetRoom: rRoom, homeRoom: HOME_ROOM } }
+                );
+                break outer;
+            }
+            const rhaulers = Object.values(Game.creeps).filter(
+                c => c.memory.role === 'rhauler' && c.memory.targetRoom === rRoom
+            );
             const activeH = rhaulers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
             if (activeH.length < hQuota) {
-                homeSpawn.spawnCreep([CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], 'rhauler_' + Game.time, {
-                    memory: { role: 'rhauler', targetRoom: rRoom, homeRoom: HOME_ROOM, working: false }
-                });
+                homeSpawn.spawnCreep(
+                    [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], 'rhauler_' + Game.time,
+                    { memory: { role: 'rhauler', targetRoom: rRoom, homeRoom: HOME_ROOM, working: false } }
+                );
+                break outer;
             }
         }
     }
