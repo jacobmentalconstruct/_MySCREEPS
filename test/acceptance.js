@@ -1134,34 +1134,38 @@ section('sys.roads — placeTowers / placeRamparts (real placement logic)');
             room.find(FIND_MY_CONSTRUCTION_SITES).length === 0);
     }
 
-    // placeRamparts — RCL2, border open: places ramparts along the room's
-    // plain border tiles, never on a wall tile, up to the needed count.
-    {
-        const walls = new Set();
-        walls.add('0,0'); // one wall corner must never get a rampart site
-        const room = roadsRoomFixture({ level: 2, walls });
-        const spawn = spawnFixture(25, 25);
-        sysRoads.placeRamparts(room, spawn);
-        const sites = room.find(FIND_MY_CONSTRUCTION_SITES);
-        assert('placeRamparts: RCL2 with open border places rampart sites',
-            sites.length > 0 && sites.every(s => s.structureType === STRUCTURE_RAMPART),
-            `got ${sites.length} sites`);
-        assert('placeRamparts: never places on a wall tile',
-            !sites.some(s => s.pos.x === 0 && s.pos.y === 0));
-    }
-
-    // placeRamparts — already occupied border tiles are skipped, not
-    // double-counted or re-placed.
+    // placeRamparts — RCL2 with critical structures: covers each one.
     {
         const room = roadsRoomFixture({
             level: 2,
-            structures: [{ pos: { x: 0, y: 25 }, structureType: STRUCTURE_RAMPART }]
+            structures: [
+                { pos: { x: 25, y: 25 }, structureType: STRUCTURE_SPAWN },
+                { pos: { x: 26, y: 25 }, structureType: STRUCTURE_EXTENSION }
+            ]
         });
         const spawn = spawnFixture(25, 25);
         sysRoads.placeRamparts(room, spawn);
         const sites = room.find(FIND_MY_CONSTRUCTION_SITES);
-        assert('placeRamparts: an already-built border tile is not re-placed',
-            !sites.some(s => s.pos.x === 0 && s.pos.y === 25));
+        assert('placeRamparts: RCL2 with critical structures places rampart sites',
+            sites.length === 2 && sites.every(s => s.structureType === STRUCTURE_RAMPART),
+            `got ${sites.length} sites`);
+    }
+
+    // placeRamparts — already-covered structure is not re-placed.
+    {
+        const room = roadsRoomFixture({
+            level: 2,
+            structures: [
+                { pos: { x: 25, y: 25 }, structureType: STRUCTURE_SPAWN },
+                { pos: { x: 25, y: 25 }, structureType: STRUCTURE_RAMPART }
+            ]
+        });
+        const spawn = spawnFixture(25, 25);
+        sysRoads.placeRamparts(room, spawn);
+        const sites = room.find(FIND_MY_CONSTRUCTION_SITES);
+        assert('placeRamparts: an already-covered structure is not re-placed',
+            sites.length === 0,
+            `got ${sites.length}`);
     }
 }
 
@@ -1981,6 +1985,171 @@ section('sys.epoch — overlay precedence: SIEGE must not be zeroed by GROWTH (f
         `upgrader target=${(boostState.roles.find(r => r.name === 'upgrader') || {}).target}`);
 
     global.Memory.respawnBoost = false;
+}
+
+// ===========================================================================
+section('Operation Stronghold — A1: E4 upgrader target bumped to 4');
+// ===========================================================================
+{
+    const sysEpoch = require('sys.epoch');
+    shim.nextTick();
+    shim.resetGame();
+    global.Memory.allies = [];
+    global.Memory.respawnBoost = false;
+    global.Game.creeps = {
+        miner_1: { name: 'miner_1', memory: { role: 'miner' } },
+        hauler_1: { name: 'hauler_1', memory: { role: 'hauler' } }
+    };
+
+    const room = shim.makeRoom({
+        name: 'A1_UPG',
+        energyCapacityAvailable: 800,
+        controller: { level: 3 },
+        find: {
+            [FIND_MY_STRUCTURES]: [{ structureType: STRUCTURE_TOWER }],
+            [FIND_HOSTILE_CREEPS]: [],
+            [FIND_SOURCES]: [{ id: 's1', pos: { x: 10, y: 10 } }]
+        }
+    });
+
+    const state = sysEpoch.run(room);
+    const upgTarget = (state.roles.find(r => r.name === 'upgrader') || {}).target;
+
+    assert('A1: E4 upgrader target is 4',
+        upgTarget === 4,
+        `got ${upgTarget}`);
+}
+
+// ===========================================================================
+section('Operation Stronghold — A4: tower anti-drain skips heal-only creeps');
+// ===========================================================================
+{
+    shim.nextTick();
+    shim.resetGame();
+    global.Memory.allies = [];
+
+    const sysTower = require('sys.tower');
+    let attackCalled = false;
+
+    const healBody = [];
+    for (let i = 0; i < 13; i++) healBody.push({ type: HEAL, hits: 100 });
+    healBody.push({ type: MOVE, hits: 100 });
+    const healOnlyCreep = {
+        id: 'drain_1',
+        owner: { username: 'enemy' },
+        pos: { x: 48, y: 25, getRangeTo: () => 20, findClosestByRange: () => null },
+        body: healBody,
+        hits: 1400, hitsMax: 1400
+    };
+
+    const tower = {
+        structureType: STRUCTURE_TOWER,
+        store: { [RESOURCE_ENERGY]: 800 },
+        pos: {
+            x: 25, y: 25,
+            getRangeTo: () => 20,
+            findClosestByRange: () => null
+        },
+        attack(target) { attackCalled = true; return OK; },
+        heal() { return OK; },
+        repair() { return OK; }
+    };
+
+    const room = {
+        name: 'DRAIN_TEST',
+        controller: { my: true, level: 3, safeMode: 0, safeModeAvailable: 1, safeModeCooldown: 0, upgradeBlocked: false },
+        find(type) {
+            if (type === FIND_HOSTILE_CREEPS) return [healOnlyCreep];
+            if (type === FIND_MY_STRUCTURES) return [tower];
+            if (type === FIND_CREEPS) return [];
+            if (type === FIND_STRUCTURES) return [];
+            return [];
+        }
+    };
+
+    sysTower.run(room);
+
+    assert('A4: tower does NOT fire at heal-only drain creep at range 20 (13 HEAL = 156 self-heal > 150 tower dmg)',
+        !attackCalled,
+        `attack was ${attackCalled ? '' : 'not '}called`);
+}
+
+// ===========================================================================
+section('Operation Stronghold — A3: rampart placement targets critical structures');
+// ===========================================================================
+{
+    shim.nextTick();
+    shim.resetGame();
+
+    const sysRoads = require('sys.roads');
+    const placed = [];
+
+    const spawnStruct = { structureType: STRUCTURE_SPAWN, pos: { x: 25, y: 25 } };
+    const towerStruct = { structureType: STRUCTURE_TOWER, pos: { x: 26, y: 25 } };
+    const extStruct = { structureType: STRUCTURE_EXTENSION, pos: { x: 24, y: 25 } };
+    const allStructures = [spawnStruct, towerStruct, extStruct];
+
+    const room = {
+        name: 'RAMP_TEST',
+        controller: { level: 3, my: true },
+        find(type, opts) {
+            let results;
+            if (type === FIND_MY_STRUCTURES) results = allStructures.slice();
+            else if (type === FIND_MY_CONSTRUCTION_SITES) results = [];
+            else results = [];
+            if (opts && opts.filter) results = results.filter(opts.filter);
+            return results;
+        },
+        createConstructionSite(x, y, type) {
+            placed.push({ x, y, type });
+            return OK;
+        }
+    };
+
+    const spawn = { pos: { x: 25, y: 25 } };
+    sysRoads.placeRamparts(room, spawn);
+
+    assert('A3: ramparts placed on critical structures (3 expected)',
+        placed.length === 3,
+        `got ${placed.length}`);
+    assert('A3: no ramparts on border tiles (x/y not 0 or 49)',
+        placed.every(p => p.x > 0 && p.x < 49 && p.y > 0 && p.y < 49),
+        `placed: ${JSON.stringify(placed)}`);
+}
+
+// ===========================================================================
+section('Operation Stronghold — B1: E5_RCL4_STORAGE epoch activates at RCL4');
+// ===========================================================================
+{
+    const sysEpoch = require('sys.epoch');
+    shim.nextTick();
+    shim.resetGame();
+    global.Memory.allies = [];
+    global.Memory.respawnBoost = false;
+    global.Game.creeps = {
+        miner_1: { name: 'miner_1', memory: { role: 'miner' } },
+        hauler_1: { name: 'hauler_1', memory: { role: 'hauler' } }
+    };
+
+    const room = shim.makeRoom({
+        name: 'B1_RCL4',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: {
+            [FIND_MY_STRUCTURES]: [{ structureType: STRUCTURE_TOWER }],
+            [FIND_HOSTILE_CREEPS]: [],
+            [FIND_SOURCES]: [{ id: 's1', pos: { x: 10, y: 10 } }, { id: 's2', pos: { x: 40, y: 40 } }]
+        }
+    });
+
+    const state = sysEpoch.run(room);
+
+    assert('B1: RCL4 selects E5_RCL4_STORAGE epoch',
+        state.id === 'E5_RCL4_STORAGE',
+        `got ${state.id}`);
+    assert('B1: E5 policy includes reserveBands',
+        state.policy.reserveBands && state.policy.reserveBands.recovery === 5000,
+        `got ${JSON.stringify(state.policy.reserveBands)}`);
 }
 
 // ===========================================================================

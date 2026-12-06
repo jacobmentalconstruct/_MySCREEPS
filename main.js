@@ -51,7 +51,10 @@ const roles = {
     builder:   require('role.builder'),
     upgrader:  require('role.upgrader'),
     raider:    require('role.raider'),
-    claimer:   require('role.claimer')
+    claimer:   require('role.claimer'),
+    rmaintain: require('role.rmaintain'),
+    rminer:    require('role.rminer'),
+    rhauler:   require('role.rhauler')
 };
 
 const audioBank = require('audio.bank');
@@ -107,7 +110,12 @@ global.help = function () {
         'raid()             Stop raiding',
         'claim("W22S25")    Start claiming a room (auto-respawns claimer)',
         'claim()            Stop claiming',
-        'opsStatus()        Show active raid/claim ops',
+        'maintain("W22S25") Maintain a claimed room (auto-respawns cheap upgrader)',
+        'maintain()         Stop maintaining',
+        'remote("W22S25")   Start remote mining (1 miner, 2 haulers)',
+        'remote("W22S25",2,4) Custom miner/hauler counts',
+        'remote()           Stop remote mining',
+        'opsStatus()        Show active ops status',
         '--- protege (independent second body, driven by tools/player_agent.py) ---',
         'Memory.protege     Its own order bridge, separate from Memory.player',
         'Drive it from Python with tools/player_cli.py --target protege ...',
@@ -134,6 +142,28 @@ global.claim = function (room) {
     return `Claiming ON → ${room}. Claimer will auto-respawn until room is yours.`;
 };
 
+global.remote = function (room, miners, haulers) {
+    if (!room) {
+        delete Memory.remoteRoom;
+        delete Memory.remoteMiners;
+        delete Memory.remoteHaulers;
+        return 'Remote mining OFF.';
+    }
+    Memory.remoteRoom = room;
+    Memory.remoteMiners = miners || 1;
+    Memory.remoteHaulers = haulers || 2;
+    return `Remote mining ON -> ${room} (miners: ${Memory.remoteMiners}, haulers: ${Memory.remoteHaulers})`;
+};
+
+global.maintain = function (room) {
+    if (!room) {
+        delete Memory.maintainRoom;
+        return 'Maintain OFF — no new maintainers will spawn.';
+    }
+    Memory.maintainRoom = room;
+    return `Maintain ON → ${room}. Maintainer will auto-respawn to prevent downgrade.`;
+};
+
 global.opsStatus = function () {
     const lines = ['=== Ops Status ==='];
     lines.push(Memory.raidTarget
@@ -142,6 +172,12 @@ global.opsStatus = function () {
     lines.push(Memory.claimerTarget
         ? `Claim: ON → ${Memory.claimerTarget}`
         : 'Claim: OFF');
+    lines.push(Memory.maintainRoom
+        ? `Maintain: ON → ${Memory.maintainRoom}`
+        : 'Maintain: OFF');
+    lines.push(Memory.remoteRoom
+        ? `Remote: ON → ${Memory.remoteRoom} (miners: ${Memory.remoteMiners || 1}, haulers: ${Memory.remoteHaulers || 2})`
+        : 'Remote: OFF');
     return lines.join('\n');
 };
 
@@ -200,6 +236,41 @@ module.exports.loop = function () {
         if (active.length === 0) {
             primarySpawn.spawnCreep([CLAIM, MOVE, MOVE], 'claimer_' + Game.time, {
                 memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
+            });
+        }
+    }
+
+    // Auto-respawn remote miners/haulers while Memory.remoteRoom is set.
+    if (Memory.remoteRoom && primarySpawn && !primarySpawn.spawning) {
+        const rRoom = Memory.remoteRoom;
+        const homeRoom = primarySpawn.room.name;
+        const mQuota = Memory.remoteMiners || 1;
+        const hQuota = Memory.remoteHaulers || 2;
+
+        const rminers = Object.values(Game.creeps).filter(c => c.memory.role === 'rminer' && c.memory.targetRoom === rRoom);
+        const activeM = rminers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+        if (activeM.length < mQuota) {
+            primarySpawn.spawnCreep([WORK, WORK, WORK, WORK, WORK, MOVE, MOVE, MOVE], 'rminer_' + Game.time, {
+                memory: { role: 'rminer', targetRoom: rRoom }
+            });
+        } else {
+            const rhaulers = Object.values(Game.creeps).filter(c => c.memory.role === 'rhauler' && c.memory.targetRoom === rRoom);
+            const activeH = rhaulers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+            if (activeH.length < hQuota) {
+                primarySpawn.spawnCreep([CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], 'rhauler_' + Game.time, {
+                    memory: { role: 'rhauler', targetRoom: rRoom, homeRoom: homeRoom, working: false }
+                });
+            }
+        }
+    }
+
+    // Auto-respawn maintainer while Memory.maintainRoom is set.
+    if (Memory.maintainRoom && primarySpawn && !primarySpawn.spawning) {
+        const maintainers = Object.values(Game.creeps).filter(c => c.memory.role === 'rmaintain' && c.memory.targetRoom === Memory.maintainRoom);
+        const active = maintainers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+        if (active.length === 0) {
+            primarySpawn.spawnCreep([WORK, CARRY, MOVE], 'rmaintain_' + Game.time, {
+                memory: { role: 'rmaintain', targetRoom: Memory.maintainRoom, working: false }
             });
         }
     }

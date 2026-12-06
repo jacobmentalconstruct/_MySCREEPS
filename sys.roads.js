@@ -201,47 +201,28 @@ module.exports = {
     placeRamparts(room, spawn) {
         if (room.controller.level < 2) return;
 
-        const maxRamparts = CONTROLLER_STRUCTURES[STRUCTURE_RAMPART][room.controller.level];
         const built = room.find(FIND_MY_STRUCTURES, {
             filter: s => s.structureType === STRUCTURE_RAMPART
-        }).length;
+        });
         const sites = room.find(FIND_MY_CONSTRUCTION_SITES, {
             filter: s => s.structureType === STRUCTURE_RAMPART
-        }).length;
-
-        const needed = maxRamparts - built - sites;
-        if (needed <= 0) return;
-
-        const terrain = room.getTerrain();
-        const occupied = new Set();
-        room.find(FIND_STRUCTURES).forEach(s => occupied.add(`${s.pos.x},${s.pos.y}`));
-        room.find(FIND_MY_CONSTRUCTION_SITES).forEach(s => occupied.add(`${s.pos.x},${s.pos.y}`));
-
-        // Seal the room's own border — every plain, unoccupied exit tile is a
-        // place a hostile creep could walk in from an adjacent room.
-        const candidates = [];
-        for (let i = 0; i <= 49; i++) {
-            for (const [x, y] of [[i, 0], [i, 49], [0, i], [49, i]]) {
-                if (terrain.get(x, y) !== 0) continue;
-                const key = `${x},${y}`;
-                if (occupied.has(key)) continue;
-                candidates.push({ x, y, dist: spawn.pos.getRangeTo(x, y) });
-            }
-        }
-
-        const seen = new Set();
-        const deduped = candidates.filter(c => {
-            const key = `${c.x},${c.y}`;
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
         });
-        deduped.sort((a, b) => a.dist - b.dist);
+        const coveredKeys = new Set();
+        built.forEach(s => coveredKeys.add(`${s.pos.x},${s.pos.y}`));
+        sites.forEach(s => coveredKeys.add(`${s.pos.x},${s.pos.y}`));
+
+        const critical = room.find(FIND_MY_STRUCTURES, {
+            filter: s => s.structureType === STRUCTURE_SPAWN ||
+                         s.structureType === STRUCTURE_TOWER ||
+                         s.structureType === STRUCTURE_STORAGE ||
+                         s.structureType === STRUCTURE_EXTENSION
+        });
 
         let placed = 0;
-        for (const spot of deduped) {
-            if (placed >= needed) break;
-            if (room.createConstructionSite(spot.x, spot.y, STRUCTURE_RAMPART) === OK) {
+        for (const s of critical) {
+            const key = `${s.pos.x},${s.pos.y}`;
+            if (coveredKeys.has(key)) continue;
+            if (room.createConstructionSite(s.pos.x, s.pos.y, STRUCTURE_RAMPART) === OK) {
                 placed++;
             }
         }

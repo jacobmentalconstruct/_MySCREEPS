@@ -80,13 +80,20 @@ module.exports = {
             return;
         }
 
+        const storage = creep.room.storage;
+        if (storage && storage.store[RESOURCE_ENERGY] >= minReserve) {
+            if (creep.withdraw(storage, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE) {
+                this.moveTo(creep, storage, { visualizePathStyle: { stroke: '#ffaa00' } });
+            }
+            return;
+        }
+
         const container = creep.pos.findClosestByPath(FIND_STRUCTURES, {
             filter: (s) => s.structureType === STRUCTURE_CONTAINER &&
                            s.store[RESOURCE_ENERGY] >= minReserve
         });
         if (container) {
             if (creep.withdraw(container, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE) {
-                // miner parks on the container tile (1 creep); allow 1 more adjacent — hold if zone full
                 if (!this.shouldHold(creep, container.pos, 1, 2)) {
                     this.moveTo(creep, container, { visualizePathStyle: { stroke: '#ffaa00' } });
                 }

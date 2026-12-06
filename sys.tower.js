@@ -61,7 +61,20 @@ module.exports = {
                     if (aHeal !== bHeal) return aHeal - bHeal;
                     return tower.pos.getRangeTo(a) - tower.pos.getRangeTo(b);
                 });
-                if (tower.attack(sorted[0]) === OK) {
+                const target = sorted[0];
+                const isDangerous = target.body.some(p => p.hits > 0 &&
+                    (p.type === ATTACK || p.type === RANGED_ATTACK || p.type === WORK || p.type === CLAIM));
+                if (!isDangerous) {
+                    const healParts = target.body.filter(p => p.hits > 0 && p.type === HEAL).length;
+                    const selfHeal = healParts * 12;
+                    let totalDmg = 0;
+                    for (const t of towers) {
+                        const range = t.pos.getRangeTo(target);
+                        totalDmg += range <= 5 ? 600 : range >= 20 ? 150 : 600 - 450 * (range - 5) / 15;
+                    }
+                    if (totalDmg <= selfHeal) continue;
+                }
+                if (tower.attack(target) === OK) {
                     audio.queue('alert');
                 }
                 continue;

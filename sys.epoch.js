@@ -82,9 +82,29 @@ const EPOCHS = [
             { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
             { name: 'hauler',   target: 4, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
             { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
-            { name: 'upgrader', target: 2, body: [WORK, WORK, WORK, WORK, WORK, CARRY, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
+            { name: 'upgrader', target: 4, body: [WORK, WORK, WORK, WORK, WORK, CARRY, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
             { name: 'builder',  target: 1, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
             { name: 'repairer', target: 1, body: [WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] }
+        ]
+    },
+    {
+        id: 'E5_RCL4_STORAGE',
+        enterWhen: (room, ctx) => ctx.rcl >= 4,
+        policy: {
+            minReserve: 500,
+            allowDirectHarvest: false,
+            buildPriority: [STRUCTURE_STORAGE, STRUCTURE_TOWER, STRUCTURE_EXTENSION, STRUCTURE_RAMPART, STRUCTURE_CONTAINER],
+            rampartTarget: 500000,
+            allowHelper: true,
+            reserveBands: { recovery: 5000, stabilize: 25000, grow: 50000, surplus: 100000 }
+        },
+        roles: [
+            { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
+            { name: 'hauler',   target: 4, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
+            { name: 'upgrader', target: 4, body: [WORK, WORK, WORK, WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
+            { name: 'builder',  target: 2, body: [WORK, WORK, WORK, WORK, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'repairer', target: 1, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] }
         ]
     }
 ];

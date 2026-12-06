@@ -1,0 +1,44 @@
+/**
+ * Module: role.rminer
+ * Responsibility: Travels to a remote room and mines a source into a container (or the ground).
+ * How to use: Set Memory.remoteRoom. Creep auto-spawns from main.js.
+ */
+module.exports = {
+    run(creep) {
+        const targetRoom = creep.memory.targetRoom;
+        if (!targetRoom) return;
+
+        if (creep.room.name !== targetRoom) {
+            const exit = creep.room.findExitTo(targetRoom);
+            const exitPos = creep.pos.findClosestByPath(exit);
+            if (exitPos) {
+                creep.moveTo(exitPos, { visualizePathStyle: { stroke: '#ffaa00' } });
+            }
+            return;
+        }
+
+        const source = creep.memory.sourceId ? Game.getObjectById(creep.memory.sourceId) : null;
+        if (!source) {
+            const sources = creep.room.find(FIND_SOURCES);
+            const miners = Object.values(Game.creeps).filter(
+                c => c.memory.role === 'rminer' && c.memory.targetRoom === targetRoom && c.id !== creep.id
+            );
+            const taken = new Set(miners.map(c => c.memory.sourceId));
+            const free = sources.find(s => !taken.has(s.id)) || sources[0];
+            if (free) creep.memory.sourceId = free.id;
+            return;
+        }
+
+        const container = source.pos.findInRange(FIND_STRUCTURES, 1, {
+            filter: s => s.structureType === STRUCTURE_CONTAINER
+        })[0];
+        if (container && !creep.pos.isEqualTo(container.pos)) {
+            creep.moveTo(container, { visualizePathStyle: { stroke: '#ffaa00' } });
+            return;
+        }
+
+        if (creep.harvest(source) === ERR_NOT_IN_RANGE) {
+            creep.moveTo(source, { visualizePathStyle: { stroke: '#ffaa00' } });
+        }
+    }
+};

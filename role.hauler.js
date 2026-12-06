@@ -57,7 +57,12 @@ module.exports = {
                 });
             }
 
-            // Priority 3: Dedicated Controller-side container (within range 3 of Controller)
+            // Priority 3: Storage
+            if (!target && creep.room.storage && creep.room.storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+                target = creep.room.storage;
+            }
+
+            // Priority 4: Dedicated Controller-side container (within range 3 of Controller)
             if (!target && creep.room.controller) {
                 target = creep.room.controller.pos.findInRange(FIND_STRUCTURES, 3, {
                     filter: (s) => s.structureType === STRUCTURE_CONTAINER &&
