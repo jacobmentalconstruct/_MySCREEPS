@@ -83,6 +83,144 @@ UI_BORDER = "#3a3f46"    # borders, button face, entry field
 UI_TEXT = "#c8ccd1"
 UI_ACCENT = "#f0ad4e"    # Screeps' own amber, used sparingly (titles, hover)
 
+# --- P4: dashboard.html content, ported to native Tkinter -------------------
+# Static operator-reference content (tools/CONTROL_SURFACE_PLAN.md, Tranche
+# P4) -- matches dashboard.html verbatim, not live data. dashboard.html is
+# retired once this ships; this is the only copy of this reference text from
+# here on. Audio Bank config lives in a separate settings popup instead (see
+# below), since it's an app preference, not colony data -- that was P4's
+# open question 2.
+
+STATUS_STATS = [
+    ("Room", "W23S24"), ("Status", "Respawn Area (37d)"),
+    ("Target", "RCL 3 + Tower"), ("Threat", "Jumpp (nearby)"),
+    ("Allies", "via Memory.allies"), ("Epoch", "E1_BOOTSTRAP"),
+]
+
+RESPAWN_BOOST_TEXT = (
+    "Respawn Boost Mode -- 37-day respawn protection (W23S24). Suppresses "
+    "helpers & repairers, adds +2 upgraders to turbocharge RCL progression.\n"
+    "Memory.respawnBoost = true   to enable\n"
+    "delete Memory.respawnBoost   to disable\n"
+    "Auto-planner places extensions, source containers, controller "
+    "container, and roads automatically."
+)
+
+THREAT_TEXT = (
+    "Nearby threat: Jumpp -- T3-boosted wreckers, tower-drain, CLAIM creeps. "
+    "Protected during respawn period. Safe Mode triggers on CLAIM detection "
+    "or critical structure damage. Never overwrite room signs."
+)
+
+EPOCH_ROWS = [
+    ("E1_RCL2_BOOTSTRAP", "Always (default). Direct harvest, build extensions first.", "ACTIVE"),
+    ("E2_RCL2_SCALED", "RCL 2 + 550 cap. Bigger bodies, ramparts 50k.", "550 cap"),
+    ("E3_RCL3_FORTIFY", "RCL 3. Tower first, ramparts 150k.", "RCL 3"),
+    ("E4_RCL3_ACTIVE", "RCL 3 + tower. Full defense, ramparts 300k.", "Tower"),
+]
+EPOCH_OVERLAYS_TEXT = (
+    "Overlays: O0_WIPE_RECOVERY (0 creeps) | Soft recovery (miner/hauler "
+    "death) | O1_SIEGE_ALERT (armed hostiles) | Downgrade critical "
+    "(<4000 ticks) | RESPAWN_BOOST (+2 upgraders, no helpers/repairers)"
+)
+
+SPAWN_PRIORITY_HEADER = ("#", "Role", "Target", "Body (300 cap)", "Purpose")
+SPAWN_PRIORITY_ROWS = [
+    ("1", "miner", "2", "WORK WORK MOVE", "Stationary drop-mining"),
+    ("2", "hauler", "2", "CARRY CARRY CARRY MOVE MOVE", "Energy logistics"),
+    ("3", "upgrader", "1", "WORK WORK CARRY MOVE", "Controller progress"),
+    ("4", "helper", "1", "WORK CARRY MOVE MOVE", "Ally life-support (via Memory.allyRoom)"),
+    ("5", "builder", "2", "WORK CARRY CARRY MOVE MOVE", "Extensions, containers"),
+    ("6", "repairer", "1", "WORK CARRY CARRY MOVE MOVE", "Decay maintenance"),
+]
+SPAWN_PRIORITY_NOTE = (
+    "9 creeps total at E1. Helper bumped to #4 for ally emergency. Pioneer "
+    "(WORK CARRY MOVE) spawns on total wipe when energy < fallback cost."
+)
+
+ALLIES_TEXT = (
+    "Ally 1 -- W23S22 (2 rooms north) -- Dedicated helper, auto-targeted by need.\n"
+    "Ally 2 -- W21S23 (2 west, 1 north) -- Dedicated helper, auto-targeted by need.\n\n"
+    "Setup:\n"
+    "  Memory.allies = ['name1', 'name2']   -- whitelist (names kept off GitHub)\n"
+    "  Memory.allyRooms = ['W23S22', 'W21S23']   -- helper auto-targets neediest room\n"
+    "  Memory.allyRoom = 'W23S22'   -- manual override (delete to return to auto)\n\n"
+    "Auto-targeting: Helpers score each ally room by threats, CLAIM parts, "
+    "spawn damage, and low energy. One helper spawns per ally room. Intel "
+    "recorded to Memory.allyIntel on each visit.\n\n"
+    "Helper capability: harvest sources, fill spawn/extensions/towers, "
+    "repair ramparts/walls, ranged attack, heal. Cannot build sites or "
+    "upgrade controller (engine limit)."
+)
+
+CONSOLE_COMMANDS = [
+    ("Toggle Audio On/Off", "sfx()"),
+    ("Set Volume (default 0.05)", "vol(0.05)"),
+    ("Enable Respawn Boost", "Memory.respawnBoost = true"),
+    ("Disable Respawn Boost", "delete Memory.respawnBoost"),
+    ("Show Game State", "intel()"),
+    ("Show Epoch Status", "epochStatus()"),
+    ("List All Commands", "help()"),
+    ("Disable Helpers", "Memory.helpAlly = false"),
+    ("Enable Helpers", "delete Memory.helpAlly"),
+    ("Set Allies", "Memory.allies = ['ally1', 'ally2']"),
+    ("Set Ally Rooms", "Memory.allyRooms = ['W23S22', 'W21S23']"),
+]
+
+# --- P4: Audio Bank settings data ------------------------------------------
+# Same values dashboard.html's own DEFAULT_SOUNDS/NOTES/MAX_VOICES/DETUNE
+# held -- this GUI has no Web Audio engine, so the settings popup only
+# edits/exports the same audio.bank.js config shape, never plays sound.
+DEFAULT_SOUNDS = {
+    "harvest": {"gain": 0.30, "pitchJitter": 0.06, "wave": "sine"},
+    "build":   {"gain": 0.32, "pitchJitter": 0.04, "wave": "sine"},
+    "upgrade": {"gain": 0.40, "pitchJitter": 0.02, "wave": "sine"},
+    "spawn":   {"gain": 0.50, "pitchJitter": 0.00, "wave": "sine"},
+    "alert":   {"gain": 0.45, "pitchJitter": 0.00, "wave": "sawtooth"},
+}
+AUDIO_NOTES = {
+    "harvest": "[[220.00, 293.66, 0.090]]",
+    "build": "[[329.63, 392.00, 0.055], [493.88, 523.25, 0.080]]",
+    "upgrade": "[[440.00, 440.00, 0.070], [523.25, 523.25, 0.070], "
+               "[659.25, 659.25, 0.080], [783.99, 800.00, 0.180]]",
+    "spawn": "[[261.63, 261.63, 0.090], [392.00, 392.00, 0.100], [523.25, 532.00, 0.220]]",
+    "alert": "[[174.61, 123.47, 0.160], [164.81, 110.00, 0.200]]",
+}
+AUDIO_MAX_VOICES = {"harvest": 2, "build": 2, "upgrade": 1, "spawn": 1, "alert": 1}
+AUDIO_DETUNE = {"harvest": 0.20, "build": 0.18, "upgrade": 0.00, "spawn": 0.00, "alert": 0.00}
+
+
+def build_audio_bank_export(master_vol: float, filter_cutoff: int, sounds: dict) -> str:
+    """The same audio.bank.js module text dashboard.html's own
+    exportAudioBank() produced. Pure string formatting -- no Tk, so it's
+    testable directly (tools/test_player_gui_audio.py).
+
+    sounds: {key: {"gain": float, "pitchJitter": float, "wave": str}, ...}
+    """
+    lines = [
+        "module.exports = {",
+        f"    masterVolume: {master_vol},",
+        f"    filterCutoff: {filter_cutoff},",
+        "    staggerMs: 80,",
+        "",
+        "    sounds: {",
+    ]
+    keys = list(sounds.keys())
+    for i, key in enumerate(keys):
+        s = sounds[key]
+        lines.append(f"        {key}: {{")
+        lines.append("            enabled: true,")
+        lines.append(f"            notes: {AUDIO_NOTES[key]},")
+        lines.append(f"            wave: '{s['wave']}',")
+        lines.append(f"            gain: {s['gain']:.2f},")
+        lines.append(f"            pitchJitter: {s['pitchJitter']:.2f},")
+        lines.append(f"            maxVoices: {AUDIO_MAX_VOICES[key]},")
+        lines.append(f"            instanceDetune: {AUDIO_DETUNE[key]:.2f}")
+        lines.append("        }" + ("," if i < len(keys) - 1 else ""))
+    lines.append("    }")
+    lines.append("};")
+    return "\n".join(lines)
+
 
 class PlayerGUI:
     def __init__(self, root: tk.Tk, room: str, shard: str):
@@ -110,13 +248,14 @@ class PlayerGUI:
 
         main = ttk.Frame(root, padding=8)
         main.grid(row=0, column=0, sticky="nsew")
-        # Column 0 (canvas) is a fixed-size room view and does not stretch.
-        # Column 1 (controls/panels) absorbs any extra width. Among its rows,
-        # only the feedback log (row 3) absorbs extra height -- the room
-        # selector, buttons and status panel stay their natural size.
+        # Column 0 (mini-map + canvas, stacked) is a fixed-size room view and
+        # does not stretch. Column 1 (controls/panels) is the actual right
+        # column now that the mini-map moved out of its own column -- it
+        # absorbs any extra width and, among its rows, only the feedback log
+        # (row 3) absorbs extra height, so it reads as a tall, thin strip
+        # alongside the taller window the stacked mini-map produces.
         main.columnconfigure(0, weight=0)
         main.columnconfigure(1, weight=1)
-        main.columnconfigure(2, weight=0)
         main.rowconfigure(0, weight=0)
         main.rowconfigure(1, weight=0)
         main.rowconfigure(2, weight=0)
@@ -135,21 +274,43 @@ class PlayerGUI:
         canvas_frame = ttk.Frame(main)
         canvas_frame.grid(row=0, column=0, rowspan=6, padx=(0, 8), sticky="n")
         canvas_frame.columnconfigure(1, weight=0)
-        canvas_frame.rowconfigure(1, weight=0)
+        canvas_frame.rowconfigure(2, weight=0)
+
+        # --- Nearby rooms (mini-map), stacked above the room canvas --------
+        # Sits on top rather than in its own side column: a taller window
+        # reads the 3x3 overview more easily than a wide one did, and it
+        # frees the controls column (below) to be the tall, thin strip it's
+        # now suited to. A 3x3 of small terrain thumbnails: the loaded room
+        # plus its full neighborhood (screeps_entities.nearby_rooms), tinted
+        # by whatever Memory.roomAtlas already knows about a room -- a room
+        # nobody has physically visited just shows plain terrain, no
+        # guessing. Entirely GET-backed (room-terrain + a memory read), same
+        # budget category as everything else on this surface; see
+        # tools/CONTROL_SURFACE_PLAN.md Tranche P3.
+        mini_frame = ttk.LabelFrame(canvas_frame, text="Nearby rooms")
+        mini_frame.grid(row=0, column=0, columnspan=3, pady=(0, 8))
+        for i, label in enumerate(MINI_LABELS):
+            r, c = divmod(i, 3)
+            mini_canvas = tk.Canvas(mini_frame, width=MINI_PX, height=MINI_PX,
+                                     background=UI_BG, highlightthickness=1,
+                                     highlightbackground=UI_BORDER)
+            mini_canvas.grid(row=r, column=c, padx=1, pady=1)
+            mini_canvas.bind("<Button-1>", lambda _e, lbl=label: self._on_mini_click(lbl))
+            self.mini_canvases[label] = mini_canvas
 
         ttk.Button(canvas_frame, text="▲", width=3,
-                   command=lambda: self._on_nav("north")).grid(row=0, column=1)
+                   command=lambda: self._on_nav("north")).grid(row=1, column=1)
         ttk.Button(canvas_frame, text="◀", width=3,
-                   command=lambda: self._on_nav("west")).grid(row=1, column=0)
+                   command=lambda: self._on_nav("west")).grid(row=2, column=0)
         ttk.Button(canvas_frame, text="▶", width=3,
-                   command=lambda: self._on_nav("east")).grid(row=1, column=2)
+                   command=lambda: self._on_nav("east")).grid(row=2, column=2)
         ttk.Button(canvas_frame, text="▼", width=3,
-                   command=lambda: self._on_nav("south")).grid(row=2, column=1)
+                   command=lambda: self._on_nav("south")).grid(row=3, column=1)
 
         self.canvas = tk.Canvas(canvas_frame, width=CANVAS_PX, height=CANVAS_PX,
                                  background=UI_BG, highlightthickness=1,
                                  highlightbackground=UI_BORDER)
-        self.canvas.grid(row=1, column=1)
+        self.canvas.grid(row=2, column=1)
         self.canvas.bind("<Button-1>", self._on_canvas_click)
 
         # --- Room selector ------------------------------------------------
@@ -159,6 +320,7 @@ class PlayerGUI:
         self.room_var = tk.StringVar(value=room)
         ttk.Entry(top, textvariable=self.room_var, width=10).pack(side="left", padx=4)
         ttk.Button(top, text="Load room", command=self._load_room).pack(side="left")
+        ttk.Button(top, text="⚙", width=3, command=self._open_settings).pack(side="right")
 
         # --- Buttons ------------------------------------------------------
         btns = ttk.Frame(main)
@@ -172,6 +334,7 @@ class PlayerGUI:
         self.ignore_creeps_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(btns, text="Ignore creeps when pathing",
                          variable=self.ignore_creeps_var).pack(fill="x")
+        ttk.Button(btns, text="Dashboard", command=self._open_dashboard).pack(fill="x", pady=2)
 
         # --- Status panel ---------------------------------------------
         status_frame = ttk.LabelFrame(main, text="Status")
@@ -195,25 +358,6 @@ class PlayerGUI:
                                  highlightbackground=UI_BORDER)
         self.log_text.pack(fill="both", expand=True)
 
-        # --- Nearby rooms (mini-map) --------------------------------------
-        # A 3x3 of small terrain thumbnails: the loaded room plus its full
-        # neighborhood (screeps_entities.nearby_rooms), tinted by whatever
-        # Memory.roomAtlas already knows about a room -- a room nobody has
-        # physically visited just shows plain terrain, no guessing. Entirely
-        # GET-backed (room-terrain + a memory read), same budget category as
-        # everything else on this surface; see tools/CONTROL_SURFACE_PLAN.md
-        # Tranche P3.
-        mini_frame = ttk.LabelFrame(main, text="Nearby rooms")
-        mini_frame.grid(row=0, column=2, rowspan=6, padx=(8, 0), sticky="n")
-        for i, label in enumerate(MINI_LABELS):
-            r, c = divmod(i, 3)
-            mini_canvas = tk.Canvas(mini_frame, width=MINI_PX, height=MINI_PX,
-                                     background=UI_BG, highlightthickness=1,
-                                     highlightbackground=UI_BORDER)
-            mini_canvas.grid(row=r, column=c, padx=1, pady=1)
-            mini_canvas.bind("<Button-1>", lambda _e, lbl=label: self._on_mini_click(lbl))
-            self.mini_canvases[label] = mini_canvas
-
         self._draw_grid()
         self._load_room()
         self._load_atlas()
@@ -232,6 +376,158 @@ class PlayerGUI:
     def _on_close(self) -> None:
         _save_window_geometry(self.root.geometry())
         self.root.destroy()
+
+    # --- P4: Dashboard popup (dashboard.html's content, ported) --------------
+
+    def _open_dashboard(self) -> None:
+        win = tk.Toplevel(self.root)
+        win.title("Colony Reference")
+        win.configure(background=UI_BG)
+
+        outer = ttk.Frame(win, padding=8)
+        outer.pack(fill="both", expand=True)
+
+        stats = ttk.LabelFrame(outer, text="Status")
+        stats.pack(fill="x", pady=(0, 6))
+        for i, (label, value) in enumerate(STATUS_STATS):
+            r, c = divmod(i, 3)
+            cell = ttk.Frame(stats)
+            cell.grid(row=r, column=c, padx=8, pady=4, sticky="w")
+            ttk.Label(cell, text=label, foreground=UI_ACCENT).pack(anchor="w")
+            ttk.Label(cell, text=value).pack(anchor="w")
+
+        self._dashboard_text_block(outer, "Respawn Boost", RESPAWN_BOOST_TEXT)
+        self._dashboard_text_block(outer, "Threat", THREAT_TEXT)
+
+        epoch_frame = ttk.LabelFrame(outer, text="Epoch Progression")
+        epoch_frame.pack(fill="x", pady=6)
+        for eid, trigger, badge in EPOCH_ROWS:
+            row = ttk.Frame(epoch_frame)
+            row.pack(fill="x", padx=4, pady=2)
+            ttk.Label(row, text=eid, foreground=UI_ACCENT, width=20).pack(side="left")
+            ttk.Label(row, text=trigger, wraplength=320).pack(side="left", fill="x", expand=True)
+            ttk.Label(row, text=badge, foreground=UI_ACCENT).pack(side="right")
+        ttk.Label(epoch_frame, text=EPOCH_OVERLAYS_TEXT, wraplength=460).pack(
+            fill="x", padx=4, pady=(4, 6))
+
+        spawn_frame = ttk.LabelFrame(outer, text="Spawn Priority (E1)")
+        spawn_frame.pack(fill="x", pady=6)
+        for c, heading in enumerate(SPAWN_PRIORITY_HEADER):
+            ttk.Label(spawn_frame, text=heading, foreground=UI_ACCENT).grid(
+                row=0, column=c, padx=4, sticky="w")
+        for r, row_vals in enumerate(SPAWN_PRIORITY_ROWS, start=1):
+            for c, val in enumerate(row_vals):
+                ttk.Label(spawn_frame, text=val).grid(row=r, column=c, padx=4, sticky="w")
+        ttk.Label(spawn_frame, text=SPAWN_PRIORITY_NOTE, wraplength=460).grid(
+            row=len(SPAWN_PRIORITY_ROWS) + 1, column=0, columnspan=len(SPAWN_PRIORITY_HEADER),
+            sticky="w", padx=4, pady=(4, 6))
+
+        self._dashboard_text_block(outer, "Allies", ALLIES_TEXT, height=11)
+
+        cmd_frame = ttk.LabelFrame(outer, text="Console Commands")
+        cmd_frame.pack(fill="x", pady=6)
+        ttk.Label(cmd_frame, text="Click a command to copy it to clipboard. "
+                  "Paste into the Screeps console.").pack(anchor="w", padx=4, pady=(2, 6))
+        grid = ttk.Frame(cmd_frame)
+        grid.pack(fill="x", padx=4, pady=(0, 6))
+        for i, (label, cmd) in enumerate(CONSOLE_COMMANDS):
+            r, c = divmod(i, 2)
+            ttk.Button(grid, text=label, width=32,
+                       command=lambda cmd=cmd: self._copy_to_clipboard(cmd)).grid(
+                row=r, column=c, padx=2, pady=2, sticky="ew")
+
+    def _dashboard_text_block(self, parent: ttk.Frame, title: str, text: str,
+                               height: int = 5) -> None:
+        frame = ttk.LabelFrame(parent, text=title)
+        frame.pack(fill="x", pady=6)
+        box = tk.Text(frame, height=height, wrap="word", background=UI_PANEL_BG,
+                       foreground=UI_TEXT, insertbackground=UI_TEXT, relief="flat",
+                       highlightthickness=1, highlightbackground=UI_BORDER)
+        box.insert("1.0", text)
+        box.configure(state="disabled")
+        box.pack(fill="x", padx=4, pady=4)
+
+    def _copy_to_clipboard(self, text: str) -> None:
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self._log(f"Copied to clipboard: {text}")
+
+    # --- P4: Settings popup (gear icon) ---------------------------------------
+    # First settings popup -- Audio Bank's config lives here as a display/app
+    # preference, not colony data (CONTROL_SURFACE_PLAN.md, Tranche P4's
+    # open-question-2 resolution). This GUI has no Web Audio engine; the
+    # popup only edits/exports the same config shape audio.bank.js already
+    # holds, exactly like dashboard.html's own export did -- it never plays
+    # sound. Any future app-level preference gets a new section in this same
+    # popup rather than a new window.
+
+    def _open_settings(self) -> None:
+        win = tk.Toplevel(self.root)
+        win.title("Settings")
+        win.configure(background=UI_BG)
+
+        outer = ttk.Frame(win, padding=8)
+        outer.pack(fill="both", expand=True)
+
+        master_vol = tk.DoubleVar(value=0.05)
+        filter_cutoff = tk.IntVar(value=1100)
+        gain_vars = {k: tk.DoubleVar(value=v["gain"]) for k, v in DEFAULT_SOUNDS.items()}
+        jitter_vars = {k: tk.DoubleVar(value=v["pitchJitter"]) for k, v in DEFAULT_SOUNDS.items()}
+
+        audio_frame = ttk.LabelFrame(outer, text="Audio Bank")
+        audio_frame.pack(fill="both", expand=True)
+
+        master_row = ttk.Frame(audio_frame)
+        master_row.pack(fill="x", padx=4, pady=4)
+        ttk.Label(master_row, text="Master Volume", width=14).pack(side="left")
+        ttk.Scale(master_row, from_=0, to=0.2, variable=master_vol,
+                  orient="horizontal").pack(side="left", fill="x", expand=True, padx=6)
+
+        filter_row = ttk.Frame(audio_frame)
+        filter_row.pack(fill="x", padx=4, pady=4)
+        ttk.Label(filter_row, text="Filter Cutoff", width=14).pack(side="left")
+        ttk.Scale(filter_row, from_=400, to=4000, variable=filter_cutoff,
+                  orient="horizontal").pack(side="left", fill="x", expand=True, padx=6)
+
+        for key, patch in DEFAULT_SOUNDS.items():
+            card = ttk.LabelFrame(audio_frame, text=key)
+            card.pack(fill="x", padx=4, pady=4)
+            gain_row = ttk.Frame(card)
+            gain_row.pack(fill="x", padx=4, pady=2)
+            ttk.Label(gain_row, text="Gain", width=8).pack(side="left")
+            ttk.Scale(gain_row, from_=0, to=1, variable=gain_vars[key],
+                      orient="horizontal").pack(side="left", fill="x", expand=True, padx=6)
+            jitter_row = ttk.Frame(card)
+            jitter_row.pack(fill="x", padx=4, pady=2)
+            ttk.Label(jitter_row, text="Jitter", width=8).pack(side="left")
+            ttk.Scale(jitter_row, from_=0, to=0.3, variable=jitter_vars[key],
+                      orient="horizontal").pack(side="left", fill="x", expand=True, padx=6)
+            ttk.Label(card, text=f"Wave: {patch['wave']}").pack(anchor="w", padx=4, pady=(0, 4))
+
+        export_box = tk.Text(outer, height=12, wrap="none", background=UI_PANEL_BG,
+                              foreground=UI_TEXT, insertbackground=UI_TEXT, relief="flat",
+                              highlightthickness=1, highlightbackground=UI_BORDER)
+        export_box.pack(fill="both", expand=True, pady=(6, 4))
+
+        def do_export() -> None:
+            sounds = {k: {"gain": gain_vars[k].get(), "pitchJitter": jitter_vars[k].get(),
+                          "wave": DEFAULT_SOUNDS[k]["wave"]} for k in DEFAULT_SOUNDS}
+            text = build_audio_bank_export(master_vol.get(), int(filter_cutoff.get()), sounds)
+            export_box.delete("1.0", "end")
+            export_box.insert("1.0", text)
+
+        def do_reset() -> None:
+            master_vol.set(0.05)
+            filter_cutoff.set(1100)
+            for k, v in DEFAULT_SOUNDS.items():
+                gain_vars[k].set(v["gain"])
+                jitter_vars[k].set(v["pitchJitter"])
+            export_box.delete("1.0", "end")
+
+        btn_row = ttk.Frame(outer)
+        btn_row.pack(fill="x")
+        ttk.Button(btn_row, text="Export audio.bank.js", command=do_export).pack(side="left", padx=2)
+        ttk.Button(btn_row, text="Reset defaults", command=do_reset).pack(side="left", padx=2)
 
     # --- Theme ---------------------------------------------------------------
     # ttk widgets ignore plain tk color options (no bg=/fg= on a ttk.Button),

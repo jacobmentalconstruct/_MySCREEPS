@@ -271,6 +271,53 @@ and correct in its native-Tkinter form, reachable without opening
 panel; the popup panel is not torn down/rebuilt from scratch if a future
 tranche wants to add a second setting to it.*
 
+> **Parked.** `dashboard.html` is deleted; its 7 operator-content sections
+> now live as static data tables at module scope in `tools/player_gui.py`
+> (`STATUS_STATS`, `RESPAWN_BOOST_TEXT`, `THREAT_TEXT`, `EPOCH_ROWS`,
+> `SPAWN_PRIORITY_ROWS`, `ALLIES_TEXT`, `CONSOLE_COMMANDS`), rendered in a
+> new "Dashboard" popup (`_open_dashboard`, a `tk.Toplevel`) opened from a
+> button next to the existing action buttons. Console Commands'
+> copy-to-clipboard behavior is preserved via `_copy_to_clipboard`
+> (`root.clipboard_clear`/`clipboard_append`); the volume-slider-into-a-
+> `vol()`-command control from the old page is not ported as a live
+> slider — the static "Set Volume (default 0.05)" command button covers
+> the same console-paste need without needing its own widget state.
+>
+> Audio Bank's controls live in a new, separate "Settings" popup
+> (`_open_settings`, gear-icon button, `⚙`, added to the room-selector
+> row) — per-sound gain/jitter sliders plus master volume and filter
+> cutoff, defaulting to `DEFAULT_SOUNDS` (the same values `audio.bank.js`
+> already holds). This GUI has no Web Audio engine, so the popup never
+> plays sound; "Export audio.bank.js" calls a new pure function,
+> `build_audio_bank_export`, which reproduces `dashboard.html`'s own
+> `exportAudioBank()` output exactly (verified by
+> `tools/test_player_gui_audio.py`, 12/12, run without Tk). This is the
+> first settings popup — a deliberate structure for any future app-level
+> preference, not a one-off for audio.
+>
+> Module Map and Roadmap are not ported anywhere, per the operator's
+> confirmed scope decision (developer documentation about the codebase,
+> already duplicated by this repo's own `.md` plan docs).
+>
+> **Found through the operator's own use, folded into this tranche before
+> commit:** once the Dashboard/Settings buttons were visible, the operator
+> asked for the Nearby-rooms mini-map to move from its own side column to
+> stacked above the room canvas, making the window run tall instead of
+> wide and letting the controls column (room selector/buttons/status/
+> feedback log) read as the tall, thin strip it's now the only occupant
+> of. `main`'s third grid column is gone; the mini-map is now built inside
+> `canvas_frame` itself (row 0, spanning the same 3 columns the nav arrows
+> use), with the arrows and canvas shifted down one row each. No behavior
+> changed — same mini-map, same click-to-navigate, same caching — only the
+> grid position.
+>
+> Verified: `tools/test_player_gui_audio.py` (12/12, new), the unaffected
+> suites (`tools/test_screeps_entities.py` 22/22, `test/acceptance.js`
+> 138/138), and the GUI constructs both new popups and the restacked
+> layout without exception under a headless Tk root. Not yet verified:
+> the operator's own eyes on the popups and the new tall layout in the
+> actual running window.
+
 **Tranche P5 — Quick-win player capabilities.** A short, explicitly agreed
 list — proposed candidates below, final list confirmed in words before any
 of it is built:
@@ -307,5 +354,6 @@ WorkFLOW method, and approving one is not approval of the others.
 - **P1, P2** have no open questions and could start as soon as approved.
 - **P3** depends only on confirming the GET-only scope above, which is
   already true as designed.
-- **P4** is blocked on answering the two open questions.
+- **P4** *implemented* — both open questions answered and built; see its
+  own Parked block above.
 - **P5** is blocked on confirming the final capability list in words.
