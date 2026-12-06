@@ -1159,6 +1159,60 @@ section('lib.playerBody — recordRoomSighting (room atlas, real engine state)')
         assert('recordRoomSighting: a sighting well within the refresh window costs no room.find() calls',
             findCalls === findCallsAfterFirst && global.Memory.roomAtlas.ATLAS_ROOM_2.lastSeen === firstSeenAt);
     }
+
+    // -- discoveredAt is set once and survives later refreshes --------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const room = { name: 'ATLAS_ROOM_3', find: () => [], controller: null };
+        playerBody.recordRoomSighting(room);
+        const discoveredAt = global.Memory.roomAtlas.ATLAS_ROOM_3.discoveredAt;
+
+        for (let i = 0; i < 101; i++) shim.nextTick(); // past ROOM_ATLAS_REFRESH
+        playerBody.recordRoomSighting(room);
+        assert('recordRoomSighting: discoveredAt is unchanged by a later refresh',
+            global.Memory.roomAtlas.ATLAS_ROOM_3.discoveredAt === discoveredAt &&
+            global.Memory.roomAtlas.ATLAS_ROOM_3.lastSeen > discoveredAt);
+    }
+
+    // -- Hostile creeps are counted, allies and own creeps are not ----------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.allies = ['AllyName'];
+        const room = {
+            name: 'ATLAS_ROOM_HOSTILE',
+            find: (t) => (t === FIND_CREEPS ? [
+                { my: true, owner: undefined },
+                { my: false, owner: { username: 'AllyName' } },
+                { my: false, owner: { username: 'SomeoneElse' } },
+                { my: false, owner: { username: 'AnotherStranger' } }
+            ] : []),
+            controller: null
+        };
+        playerBody.recordRoomSighting(room);
+        assert('recordRoomSighting: hostileCreepCount excludes mine and listed allies, counts the rest',
+            global.Memory.roomAtlas.ATLAS_ROOM_HOSTILE.hostileCreepCount === 2);
+    }
+
+    // -- Foreign (not-mine) owned structures are counted ---------------------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const room = {
+            name: 'ATLAS_ROOM_STRUCTURES',
+            find: (t) => (t === FIND_STRUCTURES ? [
+                { id: 'tower1', pos: { x: 1, y: 1 }, structureType: 'tower', my: true, hits: 3000 },
+                { id: 'spawn2', pos: { x: 2, y: 2 }, structureType: 'spawn', my: false, hits: 5000 },
+                { id: 'road1', pos: { x: 3, y: 3 }, structureType: 'road', my: undefined, hits: 3000 }
+            ] : []),
+            controller: null
+        };
+        playerBody.recordRoomSighting(room);
+        const entry = global.Memory.roomAtlas.ATLAS_ROOM_STRUCTURES;
+        assert('recordRoomSighting: structures are recorded, foreignStructureCount excludes mine and the unowned road',
+            entry.structures.length === 3 && entry.foreignStructureCount === 1);
+    }
 }
 
 // ===========================================================================

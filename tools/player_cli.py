@@ -18,6 +18,7 @@ Usage:
     python tools/player_cli.py --target protege follow
     python tools/player_cli.py survey
     python tools/player_cli.py survey-data
+    python tools/player_cli.py atlas
     python tools/player_cli.py trace-start --capacity 50
     python tools/player_cli.py trace
     python tools/player_cli.py trace-stop
@@ -216,6 +217,16 @@ def survey_data(shard: str = "shard1", client: ScreepsClient | None = None,
     return client.get_user_memory(f"{target}.survey") or {}
 
 
+def atlas_data(shard: str = "shard1", client: ScreepsClient | None = None) -> dict[str, Any]:
+    """Read-only: one GET of the shared room atlas (Memory.roomAtlas),
+    built by either body's presence (lib.playerBody.recordRoomSighting) --
+    not target-scoped, since both player and protege write into the same
+    shared map.
+    """
+    client = client or make_client(shard)
+    return client.get_user_memory("roomAtlas") or {}
+
+
 def status(shard: str = "shard1", client: ScreepsClient | None = None,
             target: str = "player") -> dict[str, Any]:
     """Read-only: one GET, no order involved. Returns Memory[target] (task,
@@ -331,6 +342,7 @@ def main() -> int:
 
     sub.add_parser("survey")
     sub.add_parser("survey-data")
+    sub.add_parser("atlas")
 
     p_spawn = sub.add_parser("spawn")
     p_spawn.add_argument("player_type", choices=["scout", "worker", "hauler", "guard", "medic"])
@@ -367,6 +379,19 @@ def main() -> int:
             print(f"Order sent: {r['order']['id']} survey")
         elif args.command == "survey-data":
             print(survey_data(client=client, target=args.target))
+        elif args.command == "atlas":
+            data = atlas_data(client=client)
+            if not data:
+                print("No rooms recorded yet.")
+            for room_name, entry in data.items():
+                mineral = (entry.get("mineral") or {}).get("mineralType", "none")
+                controller = entry.get("controller") or {}
+                owner = "ours" if controller.get("my") else (
+                    f"reserved:{controller['reservedBy']}" if controller.get("reservedBy") else "unowned/foreign")
+                print(f"{room_name}: sources={len(entry.get('sources', []))} mineral={mineral} "
+                      f"controller={owner} hostiles={entry.get('hostileCreepCount', 0)} "
+                      f"foreignStructures={entry.get('foreignStructureCount', 0)} "
+                      f"lastSeen={entry.get('lastSeen')} discoveredAt={entry.get('discoveredAt')}")
         elif args.command == "spawn":
             r = spawn(args.player_type, args.force, client=client, target=args.target)
             print(f"Order sent: {r['order']['id']} spawn {args.player_type}")

@@ -96,16 +96,20 @@ const ROOM_ATLAS_REFRESH = 100;
 
 /**
  * Records what a room actually contains -- sources, mineral, controller
- * ownership -- the moment a body is physically present to see it. This is
- * intel the colony cannot get any other way: Game.rooms/room.find() only
- * returns real data for a room something of yours currently occupies: a
- * neighboring or enemy room is otherwise a blank the colony has never
- * mapped. Memory.roomAtlas is shared across every role that calls this
- * (role.player, role.protege), so either body's presence extends it.
- * Throttled per room, not per call, so a body idling in one room costs
- * one room.find() burst every ROOM_ATLAS_REFRESH ticks, not one per tick.
+ * ownership, structures, and hostile presence -- the moment a body is
+ * physically present to see it. This is intel the colony cannot get any
+ * other way: Game.rooms/room.find() only returns real data for a room
+ * something of yours currently occupies -- a neighboring or enemy room is
+ * otherwise a blank the colony has never mapped. Memory.roomAtlas is
+ * shared across every role that calls this (role.player, role.protege),
+ * so either body's presence extends it. Throttled per room, not per call,
+ * so a body idling in one room costs one room.find() burst every
+ * ROOM_ATLAS_REFRESH ticks, not one per tick. discoveredAt is set once and
+ * never touched again, so it stays the room's true first-sighting tick
+ * across any number of later refreshes.
  */
-function recordRoomSighting(room) {
+function recordRoomSighting(room, allies) {
+    allies = allies || Memory.allies || [];
     if (!Memory.roomAtlas) Memory.roomAtlas = {};
     const existing = Memory.roomAtlas[room.name];
     if (existing && Game.time - existing.lastSeen < ROOM_ATLAS_REFRESH) return;
@@ -123,11 +127,30 @@ function recordRoomSighting(room) {
         reservedBy: (room.controller.reservation && room.controller.reservation.username) || null
     } : null;
 
+    // Only ownable structure types carry `.my` at all (roads/containers/
+    // walls do not) -- a tri-state, not a boolean: true mine, false someone
+    // else's, null not an ownable type at all. Collapsing `undefined` into
+    // `false` here would count every road and wall as "foreign."
+    const structures = room.find(FIND_STRUCTURES).map((s) => ({
+        id: s.id, x: s.pos.x, y: s.pos.y, structureType: s.structureType,
+        my: s.my === true ? true : (s.my === false ? false : null),
+        hits: s.hits !== undefined ? s.hits : null
+    }));
+    const foreignStructureCount = structures.filter((s) => s.my === false).length;
+
+    const hostileCreepCount = room.find(FIND_CREEPS)
+        .filter((c) => !c.my && !(c.owner && allies.includes(c.owner.username)))
+        .length;
+
     Memory.roomAtlas[room.name] = {
+        discoveredAt: existing ? existing.discoveredAt : Game.time,
         lastSeen: Game.time,
         sources: sources,
         mineral: mineral,
-        controller: controller
+        controller: controller,
+        structures: structures,
+        hostileCreepCount: hostileCreepCount,
+        foreignStructureCount: foreignStructureCount
     };
 }
 

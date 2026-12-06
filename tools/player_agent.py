@@ -36,12 +36,14 @@ import httpx
 
 import player_cli
 import protege_knowledge
+import room_discovery
 from screeps_api import ScreepsAuthError, ScreepsRateLimitError
 
 OLLAMA_URL = "http://localhost:11434/api/chat"
 DEFAULT_MODEL = "llama3-groq-tool-use:latest"
 DEFAULT_LOG = str(Path(__file__).parent / "protege_log.jsonl")
 DEFAULT_KNOWLEDGE = str(Path(__file__).parent / "protege_knowledge.json")
+DEFAULT_DISCOVERY_SEEN = str(Path(__file__).parent / "room_atlas_seen.json")
 
 # Hard daily ceiling, measured against the real account. Leave real margin
 # below it -- other issuers (the GUI, the CLI, you) share the same budget.
@@ -245,7 +247,7 @@ def _log(path: str, entry: dict[str, Any]) -> None:
 
 
 def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
-              log_path: str, knowledge_path: str | None) -> None:
+              log_path: str, knowledge_path: str | None, discovery_seen_path: str) -> None:
     status = player_cli.status(client=client, target=target)
 
     # Deterministic knowledge update: folds the engine's own last-reported
@@ -260,6 +262,21 @@ def run_cycle(client, target: str, model: str, cycle: int, survey_every: int,
         protege_knowledge.update_knowledge(knowledge, status.get("last"))
         protege_knowledge.save_knowledge(knowledge_path, knowledge)
         knowledge_text = protege_knowledge.format_knowledge(knowledge)
+
+    # Room-atlas discovery: a plain GET (free -- not subject to the POST
+    # budget), diffed against what's already been reported, so a genuinely
+    # new room sighting gets exactly one readable log line instead of the
+    # atlas silently growing in the background.
+    atlas = player_cli.atlas_data(client=client)
+    seen_rooms = room_discovery.load_seen(discovery_seen_path)
+    new_rooms = room_discovery.find_new_rooms(atlas, seen_rooms)
+    for room_name, entry in new_rooms:
+        summary = room_discovery.describe_room(room_name, entry)
+        print(f"[{cycle}] {summary}")
+        _log(log_path, {"cycle": cycle, "event": "discovery", "room": room_name, "summary": summary})
+        seen_rooms.add(room_name)
+    if new_rooms:
+        room_discovery.save_seen(discovery_seen_path, seen_rooms)
 
     if not status.get("creep"):
         print(f"[{cycle}] No live body for '{target}' -- spawning a scout.")
@@ -342,6 +359,8 @@ def main() -> int:
     parser.add_argument("--no-knowledge", action="store_true",
                          help="Disable the knowledge experiment entirely -- a clean baseline run "
                               "for comparison against a run with --knowledge enabled.")
+    parser.add_argument("--discovery-seen", default=DEFAULT_DISCOVERY_SEEN,
+                         help="Path to the set of room names already reported as discovered.")
     args = parser.parse_args()
     knowledge_path = None if args.no_knowledge else args.knowledge
 
@@ -384,7 +403,8 @@ def main() -> int:
     try:
         while args.cycles == 0 or cycle < args.cycles:
             try:
-                run_cycle(client, args.target, args.model, cycle, args.survey_every, args.log, knowledge_path)
+                run_cycle(client, args.target, args.model, cycle, args.survey_every, args.log,
+                          knowledge_path, args.discovery_seen)
                 consecutive_failures = 0
             except (ScreepsAuthError, ScreepsRateLimitError) as exc:
                 print(f"[{cycle}] ERROR: {exc}", file=sys.stderr)
