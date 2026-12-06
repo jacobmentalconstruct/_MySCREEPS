@@ -262,18 +262,25 @@ function followTarget(creep, mem) {
     const target = mentorMem && mentorMem.creep && Game.creeps[mentorMem.creep];
     if (!target) return;
 
+    // Different rooms: (x,y) alone is meaningless across them -- a raw
+    // chebyshev of the two local coordinates can read as "already there"
+    // purely by coincidence, and a bare creep.moveTo(x, y) (no room) is
+    // read as a LOCAL target in the creep's own current room, not a
+    // cross-room move at all. That silently stranded the protege wandering
+    // its own room instead of ever heading for the exit. A RoomPosition
+    // naming the mentor's actual room is required for moveTo to route
+    // toward it (and across the room border) at all.
     if (creep.pos.roomName !== target.pos.roomName) {
         mem.follow.visited = []; // left the mentor's room -- nothing here was "visited" there
-        if (chebyshev(creep.pos.x, creep.pos.y, target.pos.x, target.pos.y) > 1) {
-            creep.moveTo(target.pos.x, target.pos.y);
-        }
+        creep.moveTo(new RoomPosition(target.pos.x, target.pos.y, target.pos.roomName));
         return;
     }
 
     playerBody.recordRoomSighting(creep.room);
 
     if (chebyshev(creep.pos.x, creep.pos.y, target.pos.x, target.pos.y) > LEASH_RADIUS) {
-        creep.moveTo(target.pos.x, target.pos.y); // strayed too far -- the leash always wins
+        // strayed too far -- the leash always wins
+        creep.moveTo(new RoomPosition(target.pos.x, target.pos.y, target.pos.roomName));
         return;
     }
 
@@ -282,7 +289,7 @@ function followTarget(creep, mem) {
 
     if (!poi) {
         if (chebyshev(creep.pos.x, creep.pos.y, target.pos.x, target.pos.y) > 1) {
-            creep.moveTo(target.pos.x, target.pos.y);
+            creep.moveTo(new RoomPosition(target.pos.x, target.pos.y, target.pos.roomName));
         }
         return;
     }

@@ -1526,7 +1526,7 @@ section('role.protege — independent second body (real order bridge, no live en
         shim.resetGame();
         let moveCalls = [];
         const creep = protegeCreep('protege_9', 5, 5, {
-            moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
+            moveTo: (target) => { moveCalls.push({ x: target.x, y: target.y, roomName: target.roomName }); return OK; }
         });
         global.Game.creeps = {
             protege_9: creep,
@@ -1629,7 +1629,13 @@ section('role.protege — independent second body (real order bridge, no live en
         const room = { name: 'W1N1', find: (t) => (t === FIND_SOURCES ? [source] : []), controller: null };
         const creep = protegeCreep('protege_13', 5, 5, {
             room: room,
-            moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
+            // Called as (x, y) for a same-room POI (role.protege.js:295) and
+            // as (RoomPosition) for the mentor-beeline fallback -- handle both.
+            moveTo: (a, b) => {
+                if (a && typeof a === 'object') moveCalls.push({ x: a.x, y: a.y, roomName: a.roomName });
+                else moveCalls.push({ x: a, y: b });
+                return OK;
+            }
         });
         global.Game.creeps = {
             protege_13: creep,
@@ -1663,7 +1669,11 @@ section('role.protege — independent second body (real order bridge, no live en
         const room = { name: 'W1N1', find: (t) => (t === FIND_SOURCES ? [farSource] : []), controller: null };
         const creep = protegeCreep('protege_14', 25, 25, {
             room: room,
-            moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
+            moveTo: (a, b) => {
+                if (a && typeof a === 'object') moveCalls.push({ x: a.x, y: a.y, roomName: a.roomName });
+                else moveCalls.push({ x: a, y: b });
+                return OK;
+            }
         });
         global.Game.creeps = {
             protege_14: creep,
@@ -1700,6 +1710,36 @@ section('role.protege — independent second body (real order bridge, no live en
         roleProtege.run(creep);
         assert('wander: crossing into the mentor\'s different room clears the stale visited list',
             global.Memory.protege.follow.visited.length === 0);
+    }
+
+    // -- Bug reported live: follow didn't leave the room at all when the ----
+    // mentor crossed into a different one -- creep.moveTo(target.pos.x,
+    // target.pos.y) with no room is read as a LOCAL target in the creep's
+    // OWN room, so it wandered there instead of routing toward the exit.
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.roomAtlas = undefined;
+        let moveCalls = [];
+        const creep = protegeCreep('protege_17', 24, 48, {
+            room: { name: 'ROOM_A', find: () => [], controller: null },
+            moveTo: (target) => { moveCalls.push({ x: target.x, y: target.y, roomName: target.roomName }); return OK; }
+        });
+        global.Game.creeps = {
+            protege_17: creep,
+            mentor_7: { name: 'mentor_7', pos: posWithRange(24, 2, 'ROOM_B') } // just across the south exit
+        };
+        global.Memory.protege = {
+            creep: 'protege_17', task: null, last: null, seq: 0,
+            follow: { active: true, visited: [] }
+        };
+        global.Memory.player = { creep: 'mentor_7' };
+
+        roleProtege.run(creep);
+        assert('follow: a different-room mentor is targeted with a RoomPosition naming their actual room',
+            moveCalls.length === 1 && moveCalls[0].roomName === 'ROOM_B' &&
+            moveCalls[0].x === 24 && moveCalls[0].y === 2,
+            `got ${JSON.stringify(moveCalls)}`);
     }
 
     // -- Not counted as colony workforce, same as role.player ---------------
