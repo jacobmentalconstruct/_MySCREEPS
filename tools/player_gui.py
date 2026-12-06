@@ -236,15 +236,19 @@ class PlayerGUI:
             return
         x, y = self.pending_dest
         ignore_creeps = self.ignore_creeps_var.get()
+        room = self.room  # the room currently loaded/shown on the canvas,
+        # not necessarily the room the body is standing in right now --
+        # without passing this, the engine reads (x,y) as local to wherever
+        # the body already is, silently misinterpreting a cross-room click.
 
         def fn():
-            return player_cli.goto(x, y, ignore_creeps, client=self.client, issued_by="gui")
+            return player_cli.goto(x, y, ignore_creeps, client=self.client, issued_by="gui", room=room)
 
         def done(result, error):
             if error:
                 self._log(f"goto ({x},{y}) refused: {error}")
                 return
-            self._log(f"Order sent: {result['order']['id']} goto ({x},{y})")
+            self._log(f"Order sent: {result['order']['id']} goto ({x},{y}) in {room}")
 
         self._run_async(fn, done)
 

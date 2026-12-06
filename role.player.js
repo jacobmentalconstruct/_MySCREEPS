@@ -220,7 +220,10 @@ function executeTask(mem, creep, task) {
     // Predicate before stall and deadline, so arriving on the final tick
     // counts as completion. Completion asserts an observed condition, not
     // an observed change: a creep already here has completed without moving.
-    if (creep.pos.x === task.x && creep.pos.y === task.y) {
+    // Room is checked too -- (x,y) alone is ambiguous across rooms, and
+    // without this a creep merely passing through a room that happens to
+    // share the target's local coordinates would be declared arrived.
+    if (creep.room.name === task.room && creep.pos.x === task.x && creep.pos.y === task.y) {
         finish(mem, 'complete', 'arrived');
         return;
     }
@@ -248,7 +251,7 @@ function executeTask(mem, creep, task) {
     // An OK here establishes acceptance only. It never establishes arrival.
     task.posBefore = { x: creep.pos.x, y: creep.pos.y };
     task.lastResult = creep.moveTo(
-        new RoomPosition(task.x, task.y, creep.room.name),
+        new RoomPosition(task.x, task.y, task.room),
         {
             ignoreCreeps: task.ignoreCreeps === true,
             visualizePathStyle: { stroke: '#00ffff' }
@@ -277,7 +280,7 @@ function reconcileOrder(mem) {
 
     let result;
     switch (order.type) {
-        case 'goto': result = doGoto(order.x, order.y, order.ignoreCreeps === true); break;
+        case 'goto': result = doGoto(order.x, order.y, order.ignoreCreeps === true, order.room); break;
         case 'stop': result = doStop(); break;
         case 'trace_start': result = doTraceStart(order.capacity); break;
         case 'trace_stop': result = doTraceStop(); break;
@@ -339,7 +342,7 @@ module.exports = {
 // global (which returns only .message, preserving existing console UX) and
 // by reconcileOrder (which stores the whole object as the order's answer).
 
-function doGoto(x, y, ignoreCreeps) {
+function doGoto(x, y, ignoreCreeps, room) {
     const mem = store();
     const creep = Game.creeps[mem.creep];
     if (!creep) {
@@ -364,6 +367,14 @@ function doGoto(x, y, ignoreCreeps) {
         recordSample(mem, creep, superseded);
     }
 
+    // room defaults to wherever the creep currently is, preserving the old
+    // same-room-only behavior for every caller that does not pass one. A
+    // caller that loaded a different room's view and clicked a spot in it
+    // (e.g. the GUI) must pass that room explicitly, or (x,y) is read as
+    // local coordinates in the creep's CURRENT room instead -- which is
+    // exactly the bug this parameter exists to fix.
+    const targetRoom = room || creep.room.name;
+
     // A sequence number, not just the tick, so two orders issued within the
     // same tick — e.g. a Memory-order bridge draining a queue — get distinct
     // ids instead of colliding on `goto@<tick>`.
@@ -373,6 +384,7 @@ function doGoto(x, y, ignoreCreeps) {
         type: 'goto',
         x: x,
         y: y,
+        room: targetRoom,
         issued: Game.time,
         deadline: Game.time + DEADLINE,
         state: 'active',
@@ -386,7 +398,7 @@ function doGoto(x, y, ignoreCreeps) {
     return {
         accepted: true,
         taskId: mem.task.id,
-        message: `goto (${x},${y}) issued tick ${Game.time}, deadline ${mem.task.deadline}` +
+        message: `goto (${x},${y}) in ${targetRoom} issued tick ${Game.time}, deadline ${mem.task.deadline}` +
             (ignoreCreeps === true ? ' [ignoreCreeps]' : '')
     };
 }
@@ -452,8 +464,8 @@ function doSurvey() {
     };
 }
 
-global.pGoto = function (x, y, ignoreCreeps) {
-    return doGoto(x, y, ignoreCreeps).message;
+global.pGoto = function (x, y, ignoreCreeps, room) {
+    return doGoto(x, y, ignoreCreeps, room).message;
 };
 
 global.pStop = function () {

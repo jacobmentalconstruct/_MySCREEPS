@@ -67,7 +67,7 @@ function finish(mem, state, reason) {
     mem.task = null;
 }
 
-function doGoto(x, y) {
+function doGoto(x, y, room) {
     const mem = store();
     const creep = Game.creeps[mem.creep];
     if (!creep) {
@@ -82,12 +82,17 @@ function doGoto(x, y) {
     if (mem.task) {
         finish(mem, 'failed', 'superseded');
     }
+    // Defaults to the creep's current room, same as role.player.js's
+    // doGoto -- see that function's comment for why an explicit room is
+    // needed at all.
+    const targetRoom = room || creep.room.name;
     mem.seq = (mem.seq || 0) + 1;
     mem.task = {
         id: `goto@${Game.time}#${mem.seq}`,
         type: 'goto',
         x: x,
         y: y,
+        room: targetRoom,
         issued: Game.time,
         deadline: Game.time + DEADLINE,
         state: 'active',
@@ -96,7 +101,7 @@ function doGoto(x, y) {
         lastResult: null,
         lastMoveTick: Game.time
     };
-    return { accepted: true, taskId: mem.task.id, message: `Heading to (${x},${y})` };
+    return { accepted: true, taskId: mem.task.id, message: `Heading to (${x},${y}) in ${targetRoom}` };
 }
 
 // 'follow' is a continuous mode, not a bounded task -- it has no deadline
@@ -165,7 +170,7 @@ function reconcileOrder(mem) {
 
     let result;
     switch (order.type) {
-        case 'goto': result = doGoto(order.x, order.y); break;
+        case 'goto': result = doGoto(order.x, order.y, order.room); break;
         case 'follow': result = doFollow(); break;
         case 'stop': result = doStop(); break;
         case 'survey': result = doSurvey(); break;
@@ -187,7 +192,8 @@ function executeTask(mem, creep, task) {
         task.lastMoveTick = Game.time;
     }
 
-    if (creep.pos.x === task.x && creep.pos.y === task.y) {
+    // Room is checked too -- (x,y) alone is ambiguous across rooms.
+    if (creep.room.name === task.room && creep.pos.x === task.x && creep.pos.y === task.y) {
         finish(mem, 'complete', 'arrived');
         return;
     }
@@ -205,7 +211,7 @@ function executeTask(mem, creep, task) {
     }
 
     task.posBefore = { x: creep.pos.x, y: creep.pos.y };
-    task.lastResult = creep.moveTo(task.x, task.y);
+    task.lastResult = creep.moveTo(new RoomPosition(task.x, task.y, task.room));
 
     if (task.lastResult === ERR_NO_PATH) {
         finish(mem, 'failed', 'no-path');

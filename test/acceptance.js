@@ -353,7 +353,7 @@ section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)
             pos: { x, y },
             room: { name: 'W23S24', lookForAt: () => [], find: () => [], controller: null },
             getActiveBodyparts: (t) => (t === MOVE ? 1 : 0),
-            moveTo: (target) => { moveLog.push({ x: target.x, y: target.y }); return OK; }
+            moveTo: (target) => { moveLog.push({ x: target.x, y: target.y, roomName: target.roomName }); return OK; }
         }, opts || {});
     }
 
@@ -540,6 +540,70 @@ section('Observer lifecycle — pTraceStart/pTrace/pTraceStop (real role.player)
         const t = parse();
         assert('observer: an oversized capacity request is clamped to the ceiling',
             t.capacity === 200, `got ${t.capacity}`);
+    }
+
+    // -- Cross-room goto (the bug reported live: clicking a spot in a room ---
+    // other than the one shown/occupied moved the creep within its CURRENT
+    // room instead, because the target RoomPosition always used
+    // creep.room.name rather than any room passed with the order.
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(10, 10, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pGoto(20, 20, false, 'W24S24'); // creep is in W23S24
+        shim.nextTick();
+        rolePlayer.run(creep);
+
+        assert('pGoto: an explicit room is stored on the task, not assumed from the creep',
+            global.Memory.player.last === null); // task still active, nothing finished yet
+        assert('pGoto: moveTo targets the room the order named, not the creep\'s current room',
+            moveLog.length === 1 && moveLog[0].roomName === 'W24S24',
+            `got ${JSON.stringify(moveLog)}`);
+    }
+
+    // -- Cross-room goto never falsely reports arrival on local-coordinate match
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        // Standing at the same (x,y) the order targets, but in the WRONG room --
+        // this must not be declared "arrived".
+        const creep = freshCreep(20, 20, moveLog);
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pGoto(20, 20, false, 'W24S24'); // creep is in W23S24, not W24S24
+        shim.nextTick();
+        rolePlayer.run(creep);
+
+        assert('pGoto: matching (x,y) in the wrong room is not arrival',
+            global.Memory.player.task !== null && global.Memory.player.task.state === 'active',
+            `got ${JSON.stringify(global.Memory.player.task)}`);
+        assert('pGoto: a moveTo was still submitted toward the named room',
+            moveLog.length === 1 && moveLog[0].roomName === 'W24S24');
+    }
+
+    // -- Cross-room goto with no room given keeps the old same-room default --
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const moveLog = [];
+        const creep = freshCreep(20, 20, moveLog); // already at the target (x,y)
+        global.Game.creeps = { player_1: creep };
+        global.Memory.player = { creep: 'player_1', task: null, last: null };
+
+        global.pGoto(20, 20); // no room argument at all
+        shim.nextTick();
+        rolePlayer.run(creep);
+
+        assert('pGoto: omitting room preserves the original same-room-only behavior',
+            global.Memory.player.last !== null && global.Memory.player.last.state === 'complete' &&
+            global.Memory.player.last.reason === 'arrived',
+            `got ${JSON.stringify(global.Memory.player.last)}`);
     }
 
     // -- Disabled observation ---------------------------------------------------
@@ -1264,7 +1328,7 @@ section('role.protege — independent second body (real order bridge, no live en
         global.Memory.protege = { creep: '', task: null, last: null, seq: 0 };
         let moveCalls = [];
         const creep = protegeCreep('protege_1', 5, 5, {
-            moveTo: (x, y) => { moveCalls.push({ x, y }); return OK; }
+            moveTo: (target) => { moveCalls.push({ x: target.x, y: target.y, roomName: target.roomName }); return OK; }
         });
         global.Game.creeps = { protege_1: creep };
 
@@ -1279,6 +1343,30 @@ section('role.protege — independent second body (real order bridge, no live en
             moveCalls.length === 1 && moveCalls[0].x === 20 && moveCalls[0].y === 20);
     }
 
+    // -- Cross-room goto: an explicit room is honored, not assumed from the
+    // creep's current room (same bug class as role.player.js's goto) --------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.protege = { creep: '', task: null, last: null, seq: 0 };
+        let moveCalls = [];
+        const creep = protegeCreep('protege_16', 5, 5, {
+            moveTo: (target) => { moveCalls.push({ x: target.x, y: target.y, roomName: target.roomName }); return OK; }
+        });
+        global.Game.creeps = { protege_16: creep };
+        roleProtege.run(creep);
+
+        global.Memory.protege.order = { id: 'pg-16', type: 'goto', x: 20, y: 20, room: 'W2N1' };
+        roleProtege.tick();
+        roleProtege.run(creep); // creep's own room is 'W1N1', order targets 'W2N1'
+
+        assert('protege goto: moveTo targets the room the order named, not the creep\'s current room',
+            moveCalls.length === 1 && moveCalls[0].roomName === 'W2N1',
+            `got ${JSON.stringify(moveCalls)}`);
+        assert('protege goto: matching (x,y) in the wrong room is not arrival',
+            global.Memory.protege.task !== null && global.Memory.protege.task.state === 'active');
+    }
+
     // -- Arriving at the target completes the task, no further moveTo calls
     {
         shim.nextTick();
@@ -1288,7 +1376,7 @@ section('role.protege — independent second body (real order bridge, no live en
         global.Game.creeps = { protege_2: creep };
         global.Memory.protege = {
             creep: 'protege_2', last: null, seq: 1,
-            task: { id: 'goto@1#1', type: 'goto', x: 20, y: 20, deadline: 300, state: 'active', reason: '', posBefore: null, lastResult: null, lastMoveTick: shim.tick() }
+            task: { id: 'goto@1#1', type: 'goto', x: 20, y: 20, room: 'W1N1', deadline: 300, state: 'active', reason: '', posBefore: null, lastResult: null, lastMoveTick: shim.tick() }
         };
 
         roleProtege.run(creep);

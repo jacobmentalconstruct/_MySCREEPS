@@ -89,7 +89,14 @@ def _issue_order(client: ScreepsClient, order: dict[str, Any], force: bool, targ
 
 def goto(x: int, y: int, ignore_creeps: bool = False, force: bool = False,
          shard: str = "shard1", client: ScreepsClient | None = None,
-         issued_by: str = ISSUED_BY, target: str = "player") -> dict[str, Any]:
+         issued_by: str = ISSUED_BY, target: str = "player",
+         room: str | None = None) -> dict[str, Any]:
+    """room is the room x,y are local coordinates in. Omit it only when the
+    body is already known to be in the target room -- left out, the engine
+    defaults to the body's CURRENT room, which silently misinterprets (x,y)
+    as local coordinates there instead of in whatever room was intended
+    (e.g. a room loaded and clicked in the GUI).
+    """
     client = client or make_client(shard)
     order = {
         "id": _new_order_id(issued_by),
@@ -100,6 +107,8 @@ def goto(x: int, y: int, ignore_creeps: bool = False, force: bool = False,
         "issuedBy": issued_by,
         "issuedAt": int(time.time() * 1000),
     }
+    if room:
+        order["room"] = room
     return _issue_order(client, order, force, target)
 
 
@@ -328,6 +337,8 @@ def main() -> int:
     p_goto.add_argument("x", type=int)
     p_goto.add_argument("y", type=int)
     p_goto.add_argument("--ignore-creeps", action="store_true")
+    p_goto.add_argument("--room", default=None,
+                         help="Room x,y are local to, if different from the body's current room.")
 
     sub.add_parser("stop")
     sub.add_parser("follow")
@@ -358,8 +369,9 @@ def main() -> int:
         elif args.command == "trace":
             print(trace(client=client))
         elif args.command == "goto":
-            r = goto(args.x, args.y, args.ignore_creeps, args.force, client=client, target=args.target)
-            print(f"Order sent: {r['order']['id']} goto ({args.x},{args.y})")
+            r = goto(args.x, args.y, args.ignore_creeps, args.force, client=client, target=args.target, room=args.room)
+            room_note = f" in {args.room}" if args.room else ""
+            print(f"Order sent: {r['order']['id']} goto ({args.x},{args.y}){room_note}")
         elif args.command == "stop":
             r = stop(args.force, client=client, target=args.target)
             print(f"Order sent: {r['order']['id']} stop")
