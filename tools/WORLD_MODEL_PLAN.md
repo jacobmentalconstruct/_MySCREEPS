@@ -47,6 +47,14 @@ The REST client is proven. The output format was the wrong target. The client an
 the pure mapping helpers are salvageable; the record-building function that
 emitted DataMapper shapes is not, and is rewritten in T1-R.
 
+**Status note (added after an audit flagged this doc as misleading):** T1-R
+is not implemented — `tools/screeps_db.py` and `screeps_world.db` do not
+exist yet. `tools/screeps_capture.py` and `tools/capture.bat`, DataMapper
+compile-validation included, are still the operator's actively-used capture
+path in the interim, not a dead branch left running by accident. Read this
+section as "the target output format, not yet built" rather than "the
+current path is already obsolete."
+
 ---
 
 ## Phase 2 — Determine
