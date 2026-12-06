@@ -1076,10 +1076,7 @@ class PlayerGUI:
         self._log("Requesting room scan from player...")
 
         def fn():
-            order_id = f"scan_{int(time.time()*1000)}"
-            self.client.post_user_memory("player.order", {
-                "id": order_id, "type": "scan"
-            })
+            player_cli.scan(client=self.client, issued_by="gui", force=True)
             time.sleep(4)
             data = self.client.get_user_memory("player.lastScan")
             return data

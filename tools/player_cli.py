@@ -219,6 +219,18 @@ def survey(force: bool = False, shard: str = "shard1", client: ScreepsClient | N
     return _issue_order(client, order, force, target)
 
 
+def scan(force: bool = False, shard: str = "shard1", client: ScreepsClient | None = None,
+         issued_by: str = ISSUED_BY, target: str = "player") -> dict[str, Any]:
+    client = client or make_client(shard)
+    order = {
+        "id": _new_order_id(issued_by),
+        "type": "scan",
+        "issuedBy": issued_by,
+        "issuedAt": int(time.time() * 1000),
+    }
+    return _issue_order(client, order, force, target)
+
+
 def survey_data(shard: str = "shard1", client: ScreepsClient | None = None,
                  target: str = "player") -> dict[str, Any]:
     """Read-only: one GET of just the most recent survey snapshot."""
