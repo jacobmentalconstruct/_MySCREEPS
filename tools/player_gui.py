@@ -245,7 +245,10 @@ class PlayerGUI:
         self.terrain_cache: dict[str, str] = {}
         self.atlas_cache: dict = {}
         self.mini_canvases: dict[str, tk.Canvas] = {}
-        self.pending_dest: tuple[int, int] | None = None
+        # (room, x, y) -- tagged with the room it was clicked in, not just
+        # the bare (x, y), so switching rooms doesn't leave a stale pin
+        # drawn on a room it was never set for (see _redraw_markers).
+        self.pending_dest: tuple[str, int, int] | None = None
         self.last_status: dict = {}
         self.last_survey: dict = {}
 
@@ -678,8 +681,8 @@ class PlayerGUI:
         task = self.last_status.get("task")
         if task:
             self._draw_dot(task["x"], task["y"], DEST_COLOR, "marker")
-        if self.pending_dest:
-            self._draw_dot(self.pending_dest[0], self.pending_dest[1], PENDING_COLOR, "marker")
+        if self.pending_dest and self.pending_dest[0] == self.room:
+            self._draw_dot(self.pending_dest[1], self.pending_dest[2], PENDING_COLOR, "marker")
 
     def _draw_dot(self, x: int, y: int, color: str, tag: str, r: int = TILE_PX // 2) -> None:
         cx, cy = x * TILE_PX + TILE_PX // 2, y * TILE_PX + TILE_PX // 2
@@ -828,7 +831,7 @@ class PlayerGUI:
     def _on_canvas_click(self, event: tk.Event) -> None:
         x = max(1, min(48, event.x // TILE_PX))
         y = max(1, min(48, event.y // TILE_PX))
-        self.pending_dest = (x, y)
+        self.pending_dest = (self.room, x, y)
         self._redraw_markers()
 
         terrain = self.terrain_cache.get(self.room, "")
@@ -846,12 +849,13 @@ class PlayerGUI:
         if not self.pending_dest:
             self._log("No destination selected — click the canvas first.")
             return
-        x, y = self.pending_dest
+        room, x, y = self.pending_dest  # the room the pin was actually
+        # clicked in, not necessarily the room currently shown on the
+        # canvas (the operator may have navigated since clicking) or the
+        # room the body is standing in -- without passing this, the engine
+        # reads (x,y) as local to wherever the body already is, silently
+        # misinterpreting a cross-room destination.
         ignore_creeps = self.ignore_creeps_var.get()
-        room = self.room  # the room currently loaded/shown on the canvas,
-        # not necessarily the room the body is standing in right now --
-        # without passing this, the engine reads (x,y) as local to wherever
-        # the body already is, silently misinterpreting a cross-room click.
 
         def fn():
             return player_cli.goto(x, y, ignore_creeps, client=self.client, issued_by="gui", room=room)
