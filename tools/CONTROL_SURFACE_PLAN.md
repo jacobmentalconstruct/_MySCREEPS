@@ -161,14 +161,47 @@ data fetched, no new orders issued.
 > across runs) — recorded here as an in-scope addendum found during P1's
 > own verification, not a new tranche.
 
-**Tranche P2 — Room-to-room navigation.** Add four arrow controls around
-the room canvas. Each reads the loaded room's exits (GET-only map data) to
-know which directions have a real neighbor, enabling only those; clicking
-one calls the existing `_load_room` path against the neighbor's name. No
-change to `role.player.js`/`role.protege.js` — the `goto` room argument
-already works end-to-end from the two bug fixes just shipped on this
-branch.
-*Stop conditions: G3, G4, G6.*
+**Tranche P2 — Room-to-room navigation.** *Status: implemented, with one
+scoped deviation from G4 as originally written, confirmed with the
+operator before building.* Add four arrow controls around the room
+canvas. No change to `role.player.js`/`role.protege.js` — the `goto` room
+argument already works end-to-end from the two bug fixes just shipped on
+this branch.
+*Stop conditions: G3, G4 (revised below), G6.*
+
+> **Parked.** The neighbor room name is computed purely arithmetically
+> (`screeps_entities.neighbor_room_name`, 14 passing tests in
+> `tools/test_screeps_entities.py`) — no API call spent just to decide
+> what's next door. This required handling Screeps' real zero-boundary
+> quirk: east of `W0` is `E0`, not `W-1` (W0/E0 and S0/N0 sit at the same
+> distance on either side of the meridian/equator, not across a gap).
+>
+> **G4 deviation, decided with the operator before implementation:** true
+> pre-emptive disabling (only enable an arrow toward a room that actually
+> has a passable, unsealed exit) needs real exit/sealed-border data, which
+> is exactly what `WORLD_MODEL_PLAN.md`'s Tranche T2 (`room_exits`, stop
+> condition S9) was already designed to capture — and that tranche is
+> itself still only "declared, not commissioned." Rather than build a
+> narrower one-off version of T2 here, or spend an API call of unverified
+> budget, the operator chose: all four arrows stay enabled always; a bad
+> target fails exactly the way a mistyped room name already does today
+> (a logged "terrain load failed," nothing worse). True pre-emptive
+> disabling is deferred to whenever T2 is actually built.
+>
+> Verified: `tools/test_screeps_entities.py` (14/14), the GUI starts and
+> runs without exception with the new arrows wired in. Not yet verified:
+> the operator's own eyes on an actual room-to-room click in the running
+> window.
+>
+> **Found during this tranche's own verification, unrelated to it:**
+> `role.raider.js` (committed as `08cf6c8`, landed on this branch from
+> separate raid/claim work while this tranche was in progress) references
+> `STRUCTURE_STORAGE`, which `test/shim.js` never defined — the full JS
+> deterministic suite (`test/acceptance.js`) now crashes immediately
+> rather than running. This tranche touches no JS at all, so it is
+> unaffected and its own tests (above) fully verify it, but the breakage
+> is real and is flagged to the operator separately from this plan rather
+> than silently fixed or left unmentioned.
 
 **Tranche P3 — Mini-map overview.** A new panel showing the loaded room
 plus its immediate neighbors at reduced scale, tinted by whatever is

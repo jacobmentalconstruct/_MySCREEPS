@@ -48,6 +48,46 @@ def sector_name(room_name: str) -> str:
     return f"Sector {ew}{sx}{ns}{sy}"
 
 
+# ── Adjacency ──────────────────────────────────────────────────────────────────
+
+_DIRECTION_DELTA = {"north": 1, "south": -1, "east": 1, "west": -1}
+
+
+def neighbor_room_name(room_name: str, direction: str) -> str:
+    """The room immediately adjacent to room_name in one compass direction.
+
+    Pure arithmetic, no I/O and no assumption that the neighbor is actually
+    reachable (a sealed novice/respawn border still has a real room name on
+    the other side) -- it only names which room is spatially next door.
+
+    Room names encode a signed axis with no zero gap: east of W0 is E0, not
+    "W-1" -- W0 and E0 are the two rooms immediately on either side of the
+    meridian, at the same distance (0) from it. The same holds for N/S
+    across the equator. Mapped to a continuous integer (W(n) -> -n-1, E(n)
+    -> n, S(n) -> -n-1, N(n) -> n) a plain +/-1 step and an inverse mapping
+    handles the sign flip without any special-cased boundary check.
+    """
+    if direction not in _DIRECTION_DELTA:
+        raise ValueError(f"Unknown direction: {direction!r} (want north/south/east/west)")
+
+    m = _ROOM_RE.match(room_name)
+    if not m:
+        raise ValueError(f"Invalid room name: {room_name!r}")
+    ew, x, ns, y = m.group(1).upper(), int(m.group(2)), m.group(3).upper(), int(m.group(4))
+
+    cx = x if ew == "E" else -x - 1
+    cy = y if ns == "N" else -y - 1
+
+    if direction in ("east", "west"):
+        cx += _DIRECTION_DELTA[direction]
+    else:
+        cy += _DIRECTION_DELTA[direction]
+
+    new_ew, new_x = ("E", cx) if cx >= 0 else ("W", -cx - 1)
+    new_ns, new_y = ("N", cy) if cy >= 0 else ("S", -cy - 1)
+    return f"{new_ew}{new_x}{new_ns}{new_y}"
+
+
 # ── Terrain analysis ──────────────────────────────────────────────────────────
 
 def analyse_terrain(encoded: str) -> dict[str, int]:

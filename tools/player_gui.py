@@ -23,6 +23,7 @@ from tkinter import ttk
 sys.path.insert(0, str(Path(__file__).parent))
 
 import player_cli
+import screeps_entities
 from screeps_api import ScreepsAuthError, ScreepsRateLimitError
 
 # Local-only window state (size/position), never committed -- same pattern
@@ -107,11 +108,34 @@ class PlayerGUI:
         main.rowconfigure(2, weight=0)
         main.rowconfigure(3, weight=1)
 
-        # --- Canvas -----------------------------------------------------
-        self.canvas = tk.Canvas(main, width=CANVAS_PX, height=CANVAS_PX,
+        # --- Canvas, ringed by room-to-room navigation arrows ------------
+        # A 3x3 grid around the canvas, same idea as the Screeps client's
+        # own per-edge room controls: N/S/E/W buttons, corners empty. The
+        # neighbor room name is pure arithmetic (screeps_entities
+        # .neighbor_room_name) -- no API call spent just to decide what's
+        # next door. There is no pre-emptive "does that room exist" check;
+        # a bad target fails the same way a mistyped room name already
+        # does, via _load_room's existing error log (see
+        # tools/CONTROL_SURFACE_PLAN.md, Tranche P2's recorded deviation
+        # from its own G4 as originally written).
+        canvas_frame = ttk.Frame(main)
+        canvas_frame.grid(row=0, column=0, rowspan=6, padx=(0, 8), sticky="n")
+        canvas_frame.columnconfigure(1, weight=0)
+        canvas_frame.rowconfigure(1, weight=0)
+
+        ttk.Button(canvas_frame, text="▲", width=3,
+                   command=lambda: self._on_nav("north")).grid(row=0, column=1)
+        ttk.Button(canvas_frame, text="◀", width=3,
+                   command=lambda: self._on_nav("west")).grid(row=1, column=0)
+        ttk.Button(canvas_frame, text="▶", width=3,
+                   command=lambda: self._on_nav("east")).grid(row=1, column=2)
+        ttk.Button(canvas_frame, text="▼", width=3,
+                   command=lambda: self._on_nav("south")).grid(row=2, column=1)
+
+        self.canvas = tk.Canvas(canvas_frame, width=CANVAS_PX, height=CANVAS_PX,
                                  background=UI_BG, highlightthickness=1,
                                  highlightbackground=UI_BORDER)
-        self.canvas.grid(row=0, column=0, rowspan=6, padx=(0, 8), sticky="n")
+        self.canvas.grid(row=1, column=1)
         self.canvas.bind("<Button-1>", self._on_canvas_click)
 
         # --- Room selector ------------------------------------------------
@@ -288,6 +312,15 @@ class PlayerGUI:
         self.canvas.create_rectangle(
             x * TILE_PX + 1, y * TILE_PX + 1, (x + 1) * TILE_PX - 1, (y + 1) * TILE_PX - 1,
             fill=color, outline="", tags=tag)
+
+    def _on_nav(self, direction: str) -> None:
+        try:
+            neighbor = screeps_entities.neighbor_room_name(self.room, direction)
+        except ValueError as exc:
+            self._log(f"can't navigate {direction}: {exc}")
+            return
+        self.room_var.set(neighbor)
+        self._load_room()
 
     def _load_room(self) -> None:
         room = self.room_var.get().strip() or self.room
