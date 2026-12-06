@@ -65,7 +65,7 @@ function finish(mem, state, reason) {
 // An opt-in, bounded trace of player task execution. The observer reads
 // outcomes; it never participates in the decisions it records. When no
 // session is active, every call below is one property check and an early
-// return — see tools/TRANCHE_A.md for the measured cost of that path.
+// return — overhead per inactive tick is one property check and an early return.
 //
 // Contract: each sample separates the tick an engine result was SUBMITTED
 // (engineResultTick) from the tick a position is OBSERVED. An OK recorded at
@@ -241,7 +241,7 @@ function executeTask(mem, creep, task) {
     // A MOVE-only body generates no fatigue weight, so a stall here is
     // unambiguously obstruction. A loaded body would also stall while
     // waiting out ERR_TIRED, which this does not yet distinguish — see
-    // TRANCHE_A.md, deferred conditions.
+    // ERR_TIRED stall is not yet distinguished from obstruction.
     if (Game.time - task.lastMoveTick >= PATIENCE) {
         finish(mem, 'failed', 'blocked');
         return;

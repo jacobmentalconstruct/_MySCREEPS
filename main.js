@@ -16,7 +16,9 @@ const config     = require('config');
 
 const CODE_REV = 'd277d4e';
 
-const HOME_ROOM = 'W23S24';
+// Resolved each loop from the first owned spawn. Pin it explicitly by setting
+// Memory.homeRoom in the Screeps console: Memory.homeRoom = 'W12S34'
+const HOME_ROOM = Memory.homeRoom || null;
 
 const TN_HOOKS = {
     oldNote: () => {
@@ -97,7 +99,7 @@ global.help = function () {
         'Memory.allyRoom    Manual helper override (or "auto")',
         'Memory.respawnBoost  true/false for boost mode',
         'Memory.helpAlly    false to disable helpers',
-        '--- player (tranche A) ---',
+        '--- player ---',
         'pGoto(x,y)         Move player body to a position',
         'pGoto(x,y,true)    Same, ignoring creeps when pathing',
         'pStop()            Cancel the active player task',
@@ -238,21 +240,12 @@ global.telemetry = function () {
     L.push(`Game.time: ${Game.time}`);
     L.push(`Code rev: ${CODE_REV}`);
 
-    L.push('\n--- W22S24 Controller ---');
+    L.push(`\n--- ${home ? home.name : 'Home'} Controller ---`);
     if (homeCtrl) {
         L.push(`RCL: ${homeCtrl.level}  progress: ${homeCtrl.progress}/${homeCtrl.progressTotal} (${(homeCtrl.progress / homeCtrl.progressTotal * 100).toFixed(1)}%)`);
         L.push(`ticksToDowngrade: ${homeCtrl.ticksToDowngrade}`);
     } else {
         L.push('(no home controller)');
-    }
-
-    L.push('\n--- W22S25 Controller ---');
-    const r25 = Game.rooms['W22S25'];
-    if (r25 && r25.controller) {
-        const c25 = r25.controller;
-        L.push(`owner: ${c25.owner ? c25.owner.username : 'none'}  RCL: ${c25.level}  ticksToDowngrade: ${c25.ticksToDowngrade}`);
-    } else {
-        L.push('(no visibility)');
     }
 
     L.push('\n--- Epoch & Ops ---');
@@ -307,15 +300,18 @@ global.telemetry = function () {
         L.push(`${sp.name}: ${pct}% busy over ${window} ticks (since t=${st.windowStart})  ${sp.spawning ? 'SPAWNING ' + sp.spawning.name : 'IDLE'}`);
     }
 
-    L.push('\n--- Remote (W22S25) ---');
-    if (r25) {
-        const rSources = r25.find(FIND_SOURCES);
-        for (const src of rSources) {
-            const cont = src.pos.findInRange(FIND_STRUCTURES, 1, { filter: s => s.structureType === STRUCTURE_CONTAINER })[0];
-            L.push(`  source ${src.id}: ${cont ? 'container e=' + cont.store[RESOURCE_ENERGY] : 'no container'}`);
+    for (const entry of (Memory.remoteRooms || [])) {
+        const rRoom = Game.rooms[entry.room];
+        L.push(`\n--- Remote: ${entry.room} ---`);
+        if (rRoom) {
+            const rSources = rRoom.find(FIND_SOURCES);
+            for (const src of rSources) {
+                const cont = src.pos.findInRange(FIND_STRUCTURES, 1, { filter: s => s.structureType === STRUCTURE_CONTAINER })[0];
+                L.push(`  source ${src.id}: ${cont ? 'container e=' + cont.store[RESOURCE_ENERGY] : 'no container'}`);
+            }
+        } else {
+            L.push('  (no visibility)');
         }
-    } else {
-        L.push('(no visibility)');
     }
     const delivered = Memory._remoteDelivered || 0;
     L.push(`cumulative energy delivered home: ${delivered}`);
@@ -327,7 +323,6 @@ function collectTelemetryData() {
     const sp = Object.values(Game.spawns)[0];
     const home = sp ? sp.room : null;
     const homeCtrl = home ? home.controller : null;
-    const r25 = Game.rooms['W22S25'];
     const data = { tick: Game.time, codeRev: CODE_REV };
 
     if (homeCtrl) {
@@ -335,13 +330,6 @@ function collectTelemetryData() {
             rcl: homeCtrl.level, progress: homeCtrl.progress,
             progressTotal: homeCtrl.progressTotal,
             ticksToDowngrade: homeCtrl.ticksToDowngrade
-        };
-    }
-    if (r25 && r25.controller) {
-        data.w22s25 = {
-            owner: r25.controller.owner ? r25.controller.owner.username : null,
-            rcl: r25.controller.level,
-            ticksToDowngrade: r25.controller.ticksToDowngrade
         };
     }
     if (home) {
@@ -400,12 +388,15 @@ function collectTelemetryData() {
         };
     }
 
-    if (r25) {
-        const remoteSources = r25.find(FIND_SOURCES);
-        data.remoteSources = remoteSources.map(src => {
-            const cont = src.pos.findInRange(FIND_STRUCTURES, 1, { filter: s => s.structureType === STRUCTURE_CONTAINER })[0];
-            return { id: src.id, containerEnergy: cont ? cont.store[RESOURCE_ENERGY] : null };
-        });
+    data.remoteSources = {};
+    for (const entry of (Memory.remoteRooms || [])) {
+        const rRoom = Game.rooms[entry.room];
+        if (rRoom) {
+            data.remoteSources[entry.room] = rRoom.find(FIND_SOURCES).map(src => {
+                const cont = src.pos.findInRange(FIND_STRUCTURES, 1, { filter: s => s.structureType === STRUCTURE_CONTAINER })[0];
+                return { id: src.id, containerEnergy: cont ? cont.store[RESOURCE_ENERGY] : null };
+            });
+        }
     }
     data.remoteDelivered = Memory._remoteDelivered || 0;
 
@@ -417,6 +408,7 @@ module.exports.loop = function () {
 
     const ownedSpawns = Object.values(Game.spawns);
     const homeSpawn = ownedSpawns.find(s => s.room.name === HOME_ROOM) || ownedSpawns[0];
+    const homeRoomName = homeSpawn ? homeSpawn.room.name : HOME_ROOM;
 
     // Per-room: epoch progression, spawning, tower defense, intel, HUD, roads.
     for (const spawn of ownedSpawns) {
@@ -490,7 +482,7 @@ module.exports.loop = function () {
             if (activeM.length < mQuota) {
                 homeSpawn.spawnCreep(
                     [WORK, WORK, WORK, WORK, WORK, MOVE, MOVE, MOVE], 'rminer_' + Game.time,
-                    { memory: { role: 'rminer', targetRoom: rRoom, homeRoom: HOME_ROOM } }
+                    { memory: { role: 'rminer', targetRoom: rRoom, homeRoom: homeRoomName } }
                 );
                 break outer;
             }
@@ -501,7 +493,7 @@ module.exports.loop = function () {
             if (activeH.length < hQuota) {
                 homeSpawn.spawnCreep(
                     [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], 'rhauler_' + Game.time,
-                    { memory: { role: 'rhauler', targetRoom: rRoom, homeRoom: HOME_ROOM, working: false } }
+                    { memory: { role: 'rhauler', targetRoom: rRoom, homeRoom: homeRoomName, working: false } }
                 );
                 break outer;
             }
@@ -538,7 +530,7 @@ module.exports.loop = function () {
                     ? [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE]
                     : [WORK, WORK, CARRY, CARRY, MOVE, MOVE];
                 homeSpawn.spawnCreep(body, 'settler_' + Game.time, {
-                    memory: { role: 'settler', targetRoom: sRoom, homeRoom: HOME_ROOM, working: false }
+                    memory: { role: 'settler', targetRoom: sRoom, homeRoom: homeRoomName, working: false }
                 });
             }
         }
