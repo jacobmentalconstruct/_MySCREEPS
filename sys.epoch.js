@@ -106,6 +106,31 @@ const EPOCHS = [
             { name: 'builder',  target: 2, body: [WORK, WORK, WORK, WORK, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
             { name: 'repairer', target: 1, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] }
         ]
+    },
+    {
+        // Remote income is confirmed flowing: storage has meaningful energy and a
+        // remote room is active. Burn surplus into RCL5 aggressively.
+        id: 'E6_RCL4_REMOTE_INCOME',
+        enterWhen: (room, ctx) => ctx.rcl >= 4 &&
+            room.storage &&
+            room.storage.store[RESOURCE_ENERGY] >= 10000 &&
+            Memory.remoteRoom,
+        policy: {
+            minReserve: 1500,
+            allowDirectHarvest: false,
+            buildPriority: [STRUCTURE_STORAGE, STRUCTURE_TOWER, STRUCTURE_EXTENSION, STRUCTURE_RAMPART, STRUCTURE_CONTAINER],
+            rampartTarget: 750000,
+            allowHelper: true,
+            reserveBands: { recovery: 10000, stabilize: 50000, grow: 100000, surplus: 200000 }
+        },
+        roles: [
+            { name: 'miner',    target: 2, body: [WORK, WORK, WORK, WORK, WORK, MOVE], fallback: [WORK, WORK, MOVE] },
+            { name: 'hauler',   target: 5, body: [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE, MOVE], fallback: [CARRY, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'helper',   target: 1, body: [WORK, CARRY, RANGED_ATTACK, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, MOVE, MOVE] },
+            { name: 'upgrader', target: 6, body: [WORK, WORK, WORK, WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [WORK, WORK, CARRY, MOVE] },
+            { name: 'builder',  target: 2, body: [WORK, WORK, WORK, WORK, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] },
+            { name: 'repairer', target: 1, body: [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE], fallback: [WORK, CARRY, CARRY, MOVE, MOVE] }
+        ]
     }
 ];
 

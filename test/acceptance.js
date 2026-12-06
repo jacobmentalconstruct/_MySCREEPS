@@ -2365,6 +2365,125 @@ section('D: Closure tranche A+C — SHA, storage, hauler priority');
 }
 
 // ===========================================================================
+section('E: E6 epoch — remote income activation and role scaling');
+// ===========================================================================
+
+// E1: E6 does NOT activate when storage is absent (still E5 territory)
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+    global.Memory.remoteRoom = 'W22S25';
+
+    const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
+    const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
+    global.Game.creeps = { miner_1: minerCreep, hauler_1: haulerCreep };
+
+    const roomE1 = shim.makeRoom({
+        name: 'E1_CASE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+    // No room.storage — should stay E5
+    roomE1.storage = undefined;
+
+    const stateE1 = sysEpoch.run(roomE1);
+    assert('E1: no storage → stays in E5, not E6',
+        stateE1.id === 'E5_RCL4_STORAGE' || stateE1.baseId === 'E5_RCL4_STORAGE',
+        `got id=${stateE1.id} baseId=${stateE1.baseId}`);
+}
+
+// E2: E6 does NOT activate when storage energy is below threshold
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+    global.Memory.remoteRoom = 'W22S25';
+
+    const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
+    const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
+    global.Game.creeps = { miner_1: minerCreep, hauler_1: haulerCreep };
+
+    const roomE2 = shim.makeRoom({
+        name: 'E2_CASE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+    roomE2.storage = { store: { [RESOURCE_ENERGY]: 5000 } };
+
+    const stateE2 = sysEpoch.run(roomE2);
+    assert('E2: storage energy < 10k → stays in E5, not E6',
+        stateE2.id === 'E5_RCL4_STORAGE' || stateE2.baseId === 'E5_RCL4_STORAGE',
+        `got id=${stateE2.id} baseId=${stateE2.baseId}`);
+}
+
+// E3: E6 does NOT activate when remoteRoom is unset
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+    global.Memory.remoteRoom = undefined;
+
+    const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
+    const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
+    global.Game.creeps = { miner_1: minerCreep, hauler_1: haulerCreep };
+
+    const roomE3 = shim.makeRoom({
+        name: 'E3_CASE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+    roomE3.storage = { store: { [RESOURCE_ENERGY]: 20000 } };
+
+    const stateE3 = sysEpoch.run(roomE3);
+    assert('E3: no remoteRoom → stays in E5, not E6',
+        stateE3.id === 'E5_RCL4_STORAGE' || stateE3.baseId === 'E5_RCL4_STORAGE',
+        `got id=${stateE3.id} baseId=${stateE3.baseId}`);
+}
+
+// E4: E6 activates when all three conditions are met
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+    global.Memory.remoteRoom = 'W22S25';
+
+    const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
+    const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
+    global.Game.creeps = { miner_1: minerCreep, hauler_1: haulerCreep };
+
+    const roomE4 = shim.makeRoom({
+        name: 'E4_CASE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+    roomE4.storage = { store: { [RESOURCE_ENERGY]: 15000 } };
+
+    const stateE4 = sysEpoch.run(roomE4);
+    assert('E4: rcl4 + storage 15k + remoteRoom → activates E6',
+        stateE4.id === 'E6_RCL4_REMOTE_INCOME' || stateE4.baseId === 'E6_RCL4_REMOTE_INCOME',
+        `got id=${stateE4.id} baseId=${stateE4.baseId}`);
+
+    const upgraderRole = stateE4.roles.find(r => r.name === 'upgrader');
+    assert('E4: E6 upgrader target is 6',
+        upgraderRole && upgraderRole.target === 6,
+        `got ${upgraderRole && upgraderRole.target}`);
+
+    const haulerRole = stateE4.roles.find(r => r.name === 'hauler');
+    assert('E4: E6 hauler target is 5',
+        haulerRole && haulerRole.target === 5,
+        `got ${haulerRole && haulerRole.target}`);
+
+    assert('E4: E6 policy reserveBands.surplus >= 200000',
+        stateE4.policy.reserveBands && stateE4.policy.reserveBands.surplus >= 200000,
+        `got ${stateE4.policy.reserveBands && stateE4.policy.reserveBands.surplus}`);
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);
