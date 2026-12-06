@@ -119,6 +119,29 @@ module.exports = {
         drawPanel(vis, px, cy, pw, tnLines.length);
         for (const l of tnLines) cy = drawText(vis, px + PAD, cy, l.t, l.s);
 
+        cy += 0.4;
+
+        // ── OPS ──
+        const opsLines = [];
+        opsLines.push({ t: '── OPS ──', s: HEAD });
+        if (Memory.raidTarget) {
+            const raiders = Object.values(Game.creeps).filter(c => c.memory.role === 'raider' && c.memory.targetRoom === Memory.raidTarget);
+            opsLines.push({ t: `RAID → ${Memory.raidTarget}  x${raiders.length}/${Memory.raidQuota || 2}`, s: WARN });
+        }
+        if (Memory.claimerTarget) {
+            const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
+            const ttl = claimers.length ? claimers[0].ticksToLive : 0;
+            const ctrl2 = Game.rooms[Memory.claimerTarget] ? Game.rooms[Memory.claimerTarget].controller : null;
+            const drain = ctrl2 ? `RCL${ctrl2.level} t-${ctrl2.ticksToDowngrade}` : 'no vision';
+            opsLines.push({ t: `CLAIM → ${Memory.claimerTarget}  ttl:${ttl}  ${drain}`, s: ALLY });
+        }
+        if (!Memory.raidTarget && !Memory.claimerTarget) {
+            opsLines.push({ t: 'No ops active', s: DIM });
+        }
+
+        drawPanel(vis, px, cy, pw, opsLines.length);
+        for (const l of opsLines) cy = drawText(vis, px + PAD, cy, l.t, l.s);
+
         // ── Creep labels ──
         for (const c of creeps) {
             if (c.room.name !== room.name) continue;

@@ -49,7 +49,9 @@ const roles = {
     helper:    require('role.helper'),
     repairer:  require('role.repairer'),
     builder:   require('role.builder'),
-    upgrader:  require('role.upgrader')
+    upgrader:  require('role.upgrader'),
+    raider:    require('role.raider'),
+    claimer:   require('role.claimer')
 };
 
 const audioBank = require('audio.bank');
@@ -99,10 +101,48 @@ global.help = function () {
         'pTraceStop()       Stop observing (record is preserved)',
         'pSpawn(type)       Spawn a new player body: scout/worker/hauler/guard/medic',
         'pSuicide()         Retire the current player body (slot auto-reclaimed by the next one)',
+        '--- ops (raid & claim) ---',
+        'raid("W22S25")     Start raiding a room (auto-respawns 2 raiders)',
+        'raid("W22S25",3)   Same with custom quota',
+        'raid()             Stop raiding',
+        'claim("W22S25")    Start claiming a room (auto-respawns claimer)',
+        'claim()            Stop claiming',
+        'opsStatus()        Show active raid/claim ops',
         '--- protege (independent second body, driven by tools/player_agent.py) ---',
         'Memory.protege     Its own order bridge, separate from Memory.player',
         'Drive it from Python with tools/player_cli.py --target protege ...',
     ].join('\n');
+};
+
+global.raid = function (room, quota) {
+    if (!room) {
+        delete Memory.raidTarget;
+        delete Memory.raidQuota;
+        return 'Raid OFF — no new raiders will spawn.';
+    }
+    Memory.raidTarget = room;
+    if (quota) Memory.raidQuota = quota;
+    return `Raid ON → ${room} (quota: ${Memory.raidQuota || 2}). Raiders will auto-respawn.`;
+};
+
+global.claim = function (room) {
+    if (!room) {
+        delete Memory.claimerTarget;
+        return 'Claiming OFF — no new claimers will spawn.';
+    }
+    Memory.claimerTarget = room;
+    return `Claiming ON → ${room}. Claimer will auto-respawn until room is yours.`;
+};
+
+global.opsStatus = function () {
+    const lines = ['=== Ops Status ==='];
+    lines.push(Memory.raidTarget
+        ? `Raid: ON → ${Memory.raidTarget} (quota: ${Memory.raidQuota || 2})`
+        : 'Raid: OFF');
+    lines.push(Memory.claimerTarget
+        ? `Claim: ON → ${Memory.claimerTarget}`
+        : 'Claim: OFF');
+    return lines.join('\n');
 };
 
 global.epochStatus = function () {
@@ -139,6 +179,29 @@ module.exports.loop = function () {
         const handler = roles[creep.memory.role] ||
             (config.isColonyCreep(creep) ? roleHauler : null);
         if (handler) handler.run(creep);
+    }
+
+    // Auto-respawn raiders while Memory.raidTarget is set.
+    if (Memory.raidTarget && primarySpawn && !primarySpawn.spawning) {
+        const quota = Memory.raidQuota || 2;
+        const raiders = Object.values(Game.creeps).filter(c => c.memory.role === 'raider' && c.memory.targetRoom === Memory.raidTarget);
+        const active = raiders.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+        if (active.length < quota) {
+            primarySpawn.spawnCreep([ATTACK, MOVE, MOVE], 'raider_' + Game.time, {
+                memory: { role: 'raider', targetRoom: Memory.raidTarget }
+            });
+        }
+    }
+
+    // Auto-respawn claimer while Memory.claimerTarget is set.
+    if (Memory.claimerTarget && primarySpawn && !primarySpawn.spawning) {
+        const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
+        const active = claimers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+        if (active.length === 0) {
+            primarySpawn.spawnCreep([CLAIM, MOVE, MOVE], 'claimer_' + Game.time, {
+                memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
+            });
+        }
     }
 
     try { teamNet.tnSegments(TN_HOOKS); } catch (e) { console.log('[team net] ' + e); }
