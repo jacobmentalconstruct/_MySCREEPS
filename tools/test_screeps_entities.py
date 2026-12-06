@@ -74,6 +74,32 @@ try:
 except ValueError:
     check("neighbor: an invalid direction raises", True)
 
+# -- nearby_rooms: the full 3x3 neighborhood ---------------------------------
+
+grid = se.nearby_rooms("W23S24")
+check("nearby_rooms: has exactly the 9 expected compass labels",
+      set(grid.keys()) == {"c", "n", "s", "e", "w", "ne", "nw", "se", "sw"},
+      f"got {sorted(grid.keys())}")
+check("nearby_rooms: center is the room itself", grid["c"] == "W23S24")
+check("nearby_rooms: the 9 rooms are all distinct",
+      len(set(grid.values())) == 9, f"got {grid}")
+check("nearby_rooms: diagonal composition is order-independent (NE)",
+      grid["ne"] == se.neighbor_room_name(se.neighbor_room_name("W23S24", "east"), "north"))
+check("nearby_rooms: cardinal entries match neighbor_room_name directly",
+      grid["n"] == se.neighbor_room_name("W23S24", "north") and
+      grid["s"] == se.neighbor_room_name("W23S24", "south") and
+      grid["e"] == se.neighbor_room_name("W23S24", "east") and
+      grid["w"] == se.neighbor_room_name("W23S24", "west"))
+
+# Across the real zero-boundary quirk, too -- not just the ordinary case.
+grid_boundary = se.nearby_rooms("W0S0")
+check("nearby_rooms: the zero-boundary neighborhood still has 9 distinct rooms",
+      len(set(grid_boundary.values())) == 9, f"got {grid_boundary}")
+check("nearby_rooms: W0S0's east neighbor is E0S0",
+      grid_boundary["e"] == "E0S0")
+check("nearby_rooms: W0S0's north neighbor is W0N0",
+      grid_boundary["n"] == "W0N0")
+
 print(f"\n{passed} passed, {failed} failed.\n")
 if failed > 0:
     sys.exit(1)

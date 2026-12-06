@@ -203,13 +203,37 @@ this branch.
 > is real and is flagged to the operator separately from this plan rather
 > than silently fixed or left unmentioned.
 
-**Tranche P3 — Mini-map overview.** A new panel showing the loaded room
-plus its immediate neighbors at reduced scale, tinted by whatever is
-already known (plain terrain if unvisited; atlas-sourced ownership,
-hostiles, and sources if `Memory.roomAtlas` already has an entry for that
-room). Entirely GET-backed and cached the same way terrain is cached
-today — no new POST calls, no new write-budget pressure.
+**Tranche P3 — Mini-map overview.** *Status: implemented.* A new panel
+showing the loaded room plus its full 3x3 neighborhood (diagonals
+included, per the operator's explicit scope choice) at reduced scale,
+tinted by whatever is already known (plain terrain if unvisited;
+atlas-sourced ownership and hostiles if `Memory.roomAtlas` already has an
+entry for that room). Entirely GET-backed and cached the same way terrain
+is cached today — no new POST calls, no new write-budget pressure.
 *Stop conditions: G5, G6.*
+
+> **Parked.** Added `screeps_entities.nearby_rooms(center)` (pure,
+> composes `neighbor_room_name` twice for each diagonal — order-
+> independent, since each axis is handled separately), with 8 new tests
+> covering the full grid, the zero-boundary case, and diagonal
+> composition order-independence (22/22 total for the module). The
+> "Nearby rooms" panel is a third column in `player_gui.py`'s grid: nine
+> 50x50px thumbnails (a 10x10 nearest-tile downsample — no need for a
+> full 2500-rectangle draw at this size), each tinted with a colored
+> border from `Memory.roomAtlas` ownership data when a room has been
+> visited, plus a small dot if hostiles were last seen there. Clicking
+> any neighbor thumbnail loads it as the new center room, through the
+> same `_load_room` path P2's arrows use. A one-time GET `atlas_data()`
+> call feeds the tinting; terrain for all nine rooms shares the same
+> cache `_load_room` already maintained, so navigating via the mini-map,
+> the arrows, or the room-name field never fetches the same room twice.
+>
+> Verified: `tools/test_screeps_entities.py` (22/22, up from 14), the
+> full suite (138/138 JS, 19+16+13 Python, all unaffected), and the GUI
+> starts and runs without exception with the new panel wired in. Not yet
+> verified: the operator's own eyes on the running panel — does the
+> downsampled terrain read clearly at this size, do the ownership tints
+> look right.
 
 **Tranche P4 — Dashboard integration.** Blocked on the two open questions
 above. Scope (port panels into Tkinter vs. keep `dashboard.html` separate

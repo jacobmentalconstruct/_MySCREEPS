@@ -50,6 +50,17 @@ TILE_PX = 10
 GRID = 50
 CANVAS_PX = TILE_PX * GRID
 
+# Mini-map thumbnails: a downsampled 10x10 grid of samples (nearest-tile,
+# not averaged -- an overview doesn't need to be exact) drawn at 5px per
+# sample, so each thumbnail is 50x50px. Full-resolution 2500-rectangle
+# thumbnails would be both visually pointless at this size and measurably
+# slower to draw nine of.
+MINI_SAMPLE = 10
+MINI_CELL_PX = 5
+MINI_PX = MINI_SAMPLE * MINI_CELL_PX
+MINI_LABELS = ("nw", "n", "ne", "w", "c", "e", "sw", "s", "se")
+MINI_OWNER_COLORS = {True: "#66ff99", False: "#ff5566", None: "#5a6068"}
+
 TERRAIN_COLORS = {"0": "#20232a", "1": "#787c86", "2": "#5a4a2a", "3": "#787c86"}
 TERRAIN_NAMES = {"0": "plain", "1": "wall", "2": "swamp", "3": "wall"}
 PLAYER_COLOR = "#00e0ff"
@@ -82,6 +93,8 @@ class PlayerGUI:
 
         self.work_queue: queue.Queue = queue.Queue()
         self.terrain_cache: dict[str, str] = {}
+        self.atlas_cache: dict = {}
+        self.mini_canvases: dict[str, tk.Canvas] = {}
         self.pending_dest: tuple[int, int] | None = None
         self.last_status: dict = {}
         self.last_survey: dict = {}
@@ -103,6 +116,7 @@ class PlayerGUI:
         # selector, buttons and status panel stay their natural size.
         main.columnconfigure(0, weight=0)
         main.columnconfigure(1, weight=1)
+        main.columnconfigure(2, weight=0)
         main.rowconfigure(0, weight=0)
         main.rowconfigure(1, weight=0)
         main.rowconfigure(2, weight=0)
@@ -181,8 +195,28 @@ class PlayerGUI:
                                  highlightbackground=UI_BORDER)
         self.log_text.pack(fill="both", expand=True)
 
+        # --- Nearby rooms (mini-map) --------------------------------------
+        # A 3x3 of small terrain thumbnails: the loaded room plus its full
+        # neighborhood (screeps_entities.nearby_rooms), tinted by whatever
+        # Memory.roomAtlas already knows about a room -- a room nobody has
+        # physically visited just shows plain terrain, no guessing. Entirely
+        # GET-backed (room-terrain + a memory read), same budget category as
+        # everything else on this surface; see tools/CONTROL_SURFACE_PLAN.md
+        # Tranche P3.
+        mini_frame = ttk.LabelFrame(main, text="Nearby rooms")
+        mini_frame.grid(row=0, column=2, rowspan=6, padx=(8, 0), sticky="n")
+        for i, label in enumerate(MINI_LABELS):
+            r, c = divmod(i, 3)
+            mini_canvas = tk.Canvas(mini_frame, width=MINI_PX, height=MINI_PX,
+                                     background=UI_BG, highlightthickness=1,
+                                     highlightbackground=UI_BORDER)
+            mini_canvas.grid(row=r, column=c, padx=1, pady=1)
+            mini_canvas.bind("<Button-1>", lambda _e, lbl=label: self._on_mini_click(lbl))
+            self.mini_canvases[label] = mini_canvas
+
         self._draw_grid()
         self._load_room()
+        self._load_atlas()
         self._on_refresh()
         self.root.after(200, self._poll_work_queue)
 
@@ -327,6 +361,7 @@ class PlayerGUI:
         self.room = room
         if room in self.terrain_cache:
             self._draw_grid()
+            self._refresh_minimap()
             return
 
         def fetch():
@@ -338,9 +373,86 @@ class PlayerGUI:
                 return
             self.terrain_cache[room] = result
             self._draw_grid()
+            self._refresh_minimap()
             self._log(f"terrain loaded for {room}")
 
         self._run_async(fetch, done)
+
+    # --- Nearby rooms (mini-map) ----------------------------------------------
+
+    def _load_atlas(self) -> None:
+        def fetch():
+            return player_cli.atlas_data(client=self.client)
+
+        def done(result, error):
+            if error:
+                self._log(f"atlas load failed: {error}")
+                return
+            self.atlas_cache = result or {}
+            self._refresh_minimap()
+
+        self._run_async(fetch, done)
+
+    def _on_mini_click(self, label: str) -> None:
+        if label == "c":
+            return
+        room = screeps_entities.nearby_rooms(self.room).get(label)
+        if not room:
+            return
+        self.room_var.set(room)
+        self._load_room()
+
+    def _refresh_minimap(self) -> None:
+        try:
+            grid = screeps_entities.nearby_rooms(self.room)
+        except ValueError:
+            return
+        for label, room in grid.items():
+            if room in self.terrain_cache:
+                self._draw_mini(label, room)
+                continue
+
+            def fetch(room=room):
+                return player_cli.terrain(room, client=self.client)
+
+            def done(result, error, label=label, room=room):
+                if error:
+                    return  # a neighbor's terrain failing to load is not worth logging
+                self.terrain_cache[room] = result
+                self._draw_mini(label, room)
+
+            self._run_async(fetch, done)
+
+    def _draw_mini(self, label: str, room: str) -> None:
+        canvas = self.mini_canvases.get(label)
+        if canvas is None:
+            return
+        canvas.delete("all")
+
+        terrain = self.terrain_cache.get(room, "")
+        for sy in range(MINI_SAMPLE):
+            for sx in range(MINI_SAMPLE):
+                tx, ty = sx * GRID // MINI_SAMPLE, sy * GRID // MINI_SAMPLE
+                idx = ty * GRID + tx
+                code = terrain[idx] if idx < len(terrain) else "0"
+                color = TERRAIN_COLORS.get(code, "#2b2b2b")
+                canvas.create_rectangle(
+                    sx * MINI_CELL_PX, sy * MINI_CELL_PX,
+                    (sx + 1) * MINI_CELL_PX, (sy + 1) * MINI_CELL_PX,
+                    fill=color, outline="")
+
+        atlas_entry = self.atlas_cache.get(room)
+        if atlas_entry:
+            controller = atlas_entry.get("controller")
+            owner = controller.get("my") if controller is not None else None
+            border = MINI_OWNER_COLORS.get(owner, MINI_OWNER_COLORS[None])
+            canvas.create_rectangle(1, 1, MINI_PX - 1, MINI_PX - 1, outline=border, width=2)
+            if atlas_entry.get("hostileCreepCount"):
+                canvas.create_oval(MINI_PX - 10, 2, MINI_PX - 2, 10,
+                                    fill=CREEP_COLORS["hostile"], outline="")
+
+        canvas.create_text(MINI_PX // 2, MINI_PX - 6, text=room,
+                            fill=UI_TEXT, font=("TkDefaultFont", 6))
 
     # --- Canvas interaction --------------------------------------------------
 

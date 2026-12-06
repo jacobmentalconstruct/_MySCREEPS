@@ -88,6 +88,28 @@ def neighbor_room_name(room_name: str, direction: str) -> str:
     return f"{new_ew}{new_x}{new_ns}{new_y}"
 
 
+def nearby_rooms(center: str) -> dict[str, str]:
+    """The center room and its full 3x3 neighborhood, keyed by compass
+    label ('c' for center, 'n'/'s'/'e'/'w' for the cardinal neighbors,
+    'ne'/'nw'/'se'/'sw' for the diagonals). A diagonal is just two
+    neighbor_room_name calls composed -- north-then-east and
+    east-then-north always agree, since each axis is independent.
+    """
+    north = neighbor_room_name(center, "north")
+    south = neighbor_room_name(center, "south")
+    return {
+        "c": center,
+        "n": north,
+        "s": south,
+        "e": neighbor_room_name(center, "east"),
+        "w": neighbor_room_name(center, "west"),
+        "ne": neighbor_room_name(north, "east"),
+        "nw": neighbor_room_name(north, "west"),
+        "se": neighbor_room_name(south, "east"),
+        "sw": neighbor_room_name(south, "west"),
+    }
+
+
 # ── Terrain analysis ──────────────────────────────────────────────────────────
 
 def analyse_terrain(encoded: str) -> dict[str, int]:
