@@ -50,17 +50,21 @@ TILE_PX = 10
 GRID = 50
 CANVAS_PX = TILE_PX * GRID
 
-# Mini-map thumbnails: a downsampled 20x20 grid of samples (nearest-tile,
-# not averaged -- an overview doesn't need to be exact) drawn at 8px per
-# sample, so each thumbnail is 160x160px -- the full 3x3 grid now reads at
-# roughly the same overall size as the main room canvas below it, per the
-# operator's request once P4 revealed how much room the stacked layout
-# left above the canvas. Full-resolution 2500-rectangle thumbnails would
-# still be slower to draw nine of for no visible gain over this sample
-# density at this size.
-MINI_SAMPLE = 20
-MINI_CELL_PX = 8
-MINI_PX = MINI_SAMPLE * MINI_CELL_PX
+# Mini-map thumbnails: it's the *whole 3x3 grid*, not each individual
+# thumbnail, that should read at roughly the same overall size as the
+# main room canvas below it (operator's explicit correction after the
+# first scale-up attempt sized each thumbnail that big instead). Each
+# thumbnail is one third of CANVAS_PX, so three of them plus the main
+# canvas line up. MINI_CELL_PX is a float -- Tkinter canvas coordinates
+# don't need to be integers -- derived from a 25x25 downsample (nearest-
+# tile, not averaged; an overview doesn't need to be exact) for sharper
+# terrain detail than the much coarser sampling used before either
+# scale-up. The grid is placed with no padding between cells (see the
+# mini_canvas.grid call below) so this math isn't off by the old 1px/side
+# gaps.
+MINI_SAMPLE = 25
+MINI_PX = CANVAS_PX // 3
+MINI_CELL_PX = MINI_PX / MINI_SAMPLE
 MINI_LABELS = ("nw", "n", "ne", "w", "c", "e", "sw", "s", "se")
 MINI_OWNER_COLORS = {True: "#66ff99", False: "#ff5566", None: "#5a6068"}
 
@@ -297,7 +301,7 @@ class PlayerGUI:
             mini_canvas = tk.Canvas(mini_frame, width=MINI_PX, height=MINI_PX,
                                      background=UI_BG, highlightthickness=1,
                                      highlightbackground=UI_BORDER)
-            mini_canvas.grid(row=r, column=c, padx=1, pady=1)
+            mini_canvas.grid(row=r, column=c)
             mini_canvas.bind("<Button-1>", lambda _e, lbl=label: self._on_mini_click(lbl))
             self.mini_canvases[label] = mini_canvas
 
