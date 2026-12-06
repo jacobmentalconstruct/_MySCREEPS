@@ -274,7 +274,9 @@ class PlayerGUI:
         main.rowconfigure(0, weight=0)
         main.rowconfigure(1, weight=0)
         main.rowconfigure(2, weight=0)
-        main.rowconfigure(3, weight=1)
+        main.rowconfigure(3, weight=0)
+        main.rowconfigure(4, weight=0)
+        main.rowconfigure(5, weight=1)
 
         # --- Canvas, ringed by room-to-room navigation arrows ------------
         # A 3x3 grid around the canvas, same idea as the Screeps client's
@@ -354,59 +356,54 @@ class PlayerGUI:
         ttk.Button(top, text="Load room", command=self._load_room).pack(side="left")
         ttk.Button(top, text="⚙", width=3, command=self._open_settings).pack(side="right")
 
-        # --- Buttons ------------------------------------------------------
-        btns = ttk.Frame(main)
-        btns.grid(row=1, column=1, sticky="ew", pady=4)
-        ttk.Button(btns, text="Goto selected", command=self._on_goto).pack(fill="x")
-        ttk.Button(btns, text="Stop", command=self._on_stop).pack(fill="x", pady=2)
-        ttk.Button(btns, text="Survey room", command=self._on_survey).pack(fill="x")
-        ttk.Button(btns, text="Refresh", command=self._on_refresh).pack(fill="x", pady=2)
-        self.trace_btn = ttk.Button(btns, text="Start trace", command=self._on_trace_toggle)
-        self.trace_btn.pack(fill="x", pady=2)
-        self.ignore_creeps_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(btns, text="Ignore creeps when pathing",
-                         variable=self.ignore_creeps_var).pack(fill="x")
-        ttk.Button(btns, text="Dashboard", command=self._open_dashboard).pack(fill="x", pady=2)
+        # --- Room Operations (act on the selected / current room) ----------
+        room_ops = ttk.LabelFrame(main, text="Room Operations")
+        room_ops.grid(row=1, column=1, sticky="ew", pady=(4, 2), padx=2)
+        ttk.Button(room_ops, text="Survey room",        command=self._on_survey).pack(fill="x", pady=1, padx=4)
+        ttk.Button(room_ops, text="Room scan (player)", command=self._on_room_scan).pack(fill="x", pady=1, padx=4)
+        ttk.Button(room_ops, text="Telemetry snapshot", command=self._on_telemetry).pack(fill="x", pady=1, padx=4)
+        ttk.Button(room_ops, text="Refresh",            command=self._on_refresh).pack(fill="x", pady=(1, 4), padx=4)
 
-        # --- Jump to (focus the room view on a known location) -----------
-        # Loads the room each one is in, the same way typing a room name
-        # or clicking a mini-map thumbnail already does -- not a move
-        # order, just a view change. "Home" is the fixed reference room;
-        # "Player"/"Protégé" ask the engine's own Memory (via
-        # player_cli.status's target param) where each one's last trace
-        # sample placed it, since no other field tracks live position
-        # outside a trace sample.
-        jump_frame = ttk.Frame(btns)
-        jump_frame.pack(fill="x", pady=2)
+        # --- Colony Ops (Screeps game-level controls / view navigation) ---
+        colony_ops = ttk.LabelFrame(main, text="Colony Ops")
+        colony_ops.grid(row=2, column=1, sticky="ew", pady=2, padx=2)
+        ttk.Button(colony_ops, text="Dashboard", command=self._open_dashboard).pack(fill="x", pady=(4, 2), padx=4)
+        # Jump-to: loads the room view without issuing a movement order.
+        # "Home" is the fixed reference room; "Player"/"Protégé" look up
+        # the last trace-sample position from Memory via player_cli.status.
+        jump_frame = ttk.Frame(colony_ops)
+        jump_frame.pack(fill="x", pady=(1, 4), padx=4)
         ttk.Label(jump_frame, text="Jump to:").pack(side="left")
-        ttk.Button(jump_frame, text="Home", command=self._on_jump_home).pack(
+        ttk.Button(jump_frame, text="Home",    command=self._on_jump_home).pack(
             side="left", fill="x", expand=True, padx=(4, 0))
-        ttk.Button(jump_frame, text="Player", command=lambda: self._on_jump_to("player")).pack(
+        ttk.Button(jump_frame, text="Player",  command=lambda: self._on_jump_to("player")).pack(
             side="left", fill="x", expand=True, padx=(4, 0))
         ttk.Button(jump_frame, text="Protégé", command=lambda: self._on_jump_to("protege")).pack(
             side="left", fill="x", expand=True, padx=(4, 0))
 
-        # --- Spawn (simple first pass: fixed "worker" body, no picker) ----
-        # Only meaningful when that target's body is actually gone --
-        # a body is fixed for its lifetime in Screeps, so this is always
-        # spawn-new, never an in-place upgrade of a living one. The engine
-        # itself rejects it otherwise (see player_cli.spawn's docstring);
-        # this button doesn't duplicate that check, just surfaces whatever
-        # the order result says in the feedback log.
-        spawn_frame = ttk.Frame(btns)
-        spawn_frame.pack(fill="x", pady=2)
+        # --- Player Control (what the player body does) -------------------
+        player_ctrl = ttk.LabelFrame(main, text="Player Control")
+        player_ctrl.grid(row=3, column=1, sticky="ew", pady=(2, 4), padx=2)
+        ttk.Button(player_ctrl, text="Goto selected", command=self._on_goto).pack(fill="x", pady=(4, 1), padx=4)
+        ttk.Button(player_ctrl, text="Stop",          command=self._on_stop).pack(fill="x", pady=1, padx=4)
+        self.ignore_creeps_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(player_ctrl, text="Ignore creeps when pathing",
+                         variable=self.ignore_creeps_var).pack(fill="x", padx=4)
+        self.trace_btn = ttk.Button(player_ctrl, text="Start trace", command=self._on_trace_toggle)
+        self.trace_btn.pack(fill="x", pady=1, padx=4)
+        # Spawn: only meaningful when the body is gone — Screeps bodies are
+        # fixed for their lifetime; the engine rejects a redundant spawn.
+        spawn_frame = ttk.Frame(player_ctrl)
+        spawn_frame.pack(fill="x", pady=(1, 4), padx=4)
         ttk.Label(spawn_frame, text="Spawn:").pack(side="left")
-        ttk.Button(spawn_frame, text="Player", command=lambda: self._on_spawn("player")).pack(
+        ttk.Button(spawn_frame, text="Player",  command=lambda: self._on_spawn("player")).pack(
             side="left", fill="x", expand=True, padx=(4, 0))
         ttk.Button(spawn_frame, text="Protégé", command=lambda: self._on_spawn("protege")).pack(
             side="left", fill="x", expand=True, padx=(4, 0))
 
-        ttk.Button(btns, text="Telemetry snapshot", command=self._on_telemetry).pack(fill="x", pady=2)
-        ttk.Button(btns, text="Room scan (player)", command=self._on_room_scan).pack(fill="x", pady=2)
-
         # --- Status panel ---------------------------------------------
         status_frame = ttk.LabelFrame(main, text="Status")
-        status_frame.grid(row=2, column=1, sticky="ew", pady=4)
+        status_frame.grid(row=4, column=1, sticky="ew", pady=4)
         self.status_text = tk.Text(status_frame, width=36, height=10, state="disabled",
                                     background=UI_PANEL_BG, foreground=UI_TEXT,
                                     insertbackground=UI_TEXT,
@@ -416,7 +413,7 @@ class PlayerGUI:
 
         # --- Feedback / command log --------------------------------------
         log_frame = ttk.LabelFrame(main, text="Feedback")
-        log_frame.grid(row=3, column=1, sticky="nsew")
+        log_frame.grid(row=5, column=1, sticky="nsew")
         log_frame.columnconfigure(0, weight=1)
         log_frame.rowconfigure(0, weight=1)
         self.log_text = tk.Text(log_frame, width=36, height=14, state="disabled",
