@@ -386,6 +386,21 @@ class PlayerGUI:
         ttk.Button(jump_frame, text="Protégé", command=lambda: self._on_jump_to("protege")).pack(
             side="left", fill="x", expand=True, padx=(4, 0))
 
+        # --- Spawn (simple first pass: fixed "worker" body, no picker) ----
+        # Only meaningful when that target's body is actually gone --
+        # a body is fixed for its lifetime in Screeps, so this is always
+        # spawn-new, never an in-place upgrade of a living one. The engine
+        # itself rejects it otherwise (see player_cli.spawn's docstring);
+        # this button doesn't duplicate that check, just surfaces whatever
+        # the order result says in the feedback log.
+        spawn_frame = ttk.Frame(btns)
+        spawn_frame.pack(fill="x", pady=2)
+        ttk.Label(spawn_frame, text="Spawn:").pack(side="left")
+        ttk.Button(spawn_frame, text="Player", command=lambda: self._on_spawn("player")).pack(
+            side="left", fill="x", expand=True, padx=(4, 0))
+        ttk.Button(spawn_frame, text="Protégé", command=lambda: self._on_spawn("protege")).pack(
+            side="left", fill="x", expand=True, padx=(4, 0))
+
         # --- Status panel ---------------------------------------------
         status_frame = ttk.LabelFrame(main, text="Status")
         status_frame.grid(row=2, column=1, sticky="ew", pady=4)
@@ -722,6 +737,18 @@ class PlayerGUI:
             self._load_room()
             self._log(f"Focused on {target}'s last known room: {pos['room']} "
                       f"(at ({pos.get('x')},{pos.get('y')}), tick {pos.get('tick')})")
+
+        self._run_async(fn, done)
+
+    def _on_spawn(self, target: str) -> None:
+        def fn():
+            return player_cli.spawn("worker", client=self.client, issued_by="gui", target=target)
+
+        def done(result, error):
+            if error:
+                self._log(f"spawn {target} refused: {error}")
+                return
+            self._log(f"Order sent: {result['order']['id']} spawn worker for {target}")
 
         self._run_async(fn, done)
 
