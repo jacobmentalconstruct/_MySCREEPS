@@ -17,6 +17,20 @@ module.exports = {
             return;
         }
 
+        // Retreat toward home if dangerous hostiles enter the remote room.
+        if (creep.memory.homeRoom) {
+            const danger = creep.room.find(FIND_HOSTILE_CREEPS, {
+                filter: c => c.body.some(p => p.hits > 0 &&
+                    (p.type === ATTACK || p.type === RANGED_ATTACK))
+            });
+            if (danger.length > 0) {
+                const exit = creep.room.findExitTo(creep.memory.homeRoom);
+                const exitPos = creep.pos.findClosestByPath(exit);
+                if (exitPos) creep.moveTo(exitPos, { visualizePathStyle: { stroke: '#ff0000' } });
+                return;
+            }
+        }
+
         const source = creep.memory.sourceId ? Game.getObjectById(creep.memory.sourceId) : null;
         if (!source) {
             const sources = creep.room.find(FIND_SOURCES);

@@ -12,7 +12,12 @@ const KNOWN_KEYS = new Set([
     'player', 'protege',
     'helpAlly',
     '_telemetryRequest', 'telemetry',
-    'intel'
+    'intel',
+    'allies', 'allyRooms', 'allyRoom',
+    'respawnBoost',
+    '_spawnStats',
+    '_remoteDelivered',
+    '_e6Active'
 ]);
 
 module.exports = {

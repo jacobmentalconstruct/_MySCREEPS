@@ -61,19 +61,25 @@ module.exports = {
                     if (aHeal !== bHeal) return aHeal - bHeal;
                     return tower.pos.getRangeTo(a) - tower.pos.getRangeTo(b);
                 });
-                const target = sorted[0];
-                const isDangerous = target.body.some(p => p.hits > 0 &&
-                    (p.type === ATTACK || p.type === RANGED_ATTACK || p.type === WORK || p.type === CLAIM));
-                if (!isDangerous) {
-                    const healParts = target.body.filter(p => p.hits > 0 && p.type === HEAL).length;
+                // Walk the priority list; skip non-dangerous targets that
+                // self-heal faster than all towers can damage them, but
+                // continue to the next candidate rather than abandoning the
+                // whole engagement.
+                let target = null;
+                for (const candidate of sorted) {
+                    const isDangerous = candidate.body.some(p => p.hits > 0 &&
+                        (p.type === ATTACK || p.type === RANGED_ATTACK || p.type === WORK || p.type === CLAIM));
+                    if (isDangerous) { target = candidate; break; }
+                    const healParts = candidate.body.filter(p => p.hits > 0 && p.type === HEAL).length;
                     const selfHeal = healParts * 12;
                     let totalDmg = 0;
                     for (const t of towers) {
-                        const range = t.pos.getRangeTo(target);
+                        const range = t.pos.getRangeTo(candidate);
                         totalDmg += range <= 5 ? 600 : range >= 20 ? 150 : 600 - 450 * (range - 5) / 15;
                     }
-                    if (totalDmg <= selfHeal) continue;
+                    if (totalDmg > selfHeal) { target = candidate; break; }
                 }
+                if (!target) continue;
                 if (tower.attack(target) === OK) {
                     audio.queue('alert');
                 }

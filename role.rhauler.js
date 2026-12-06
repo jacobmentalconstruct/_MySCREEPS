@@ -11,6 +11,20 @@ module.exports = {
         const homeRoom = creep.memory.homeRoom;
         if (!targetRoom || !homeRoom) return;
 
+        // Retreat from dangerous hostiles while in the remote room.
+        if (creep.room.name === targetRoom) {
+            const danger = creep.room.find(FIND_HOSTILE_CREEPS, {
+                filter: c => c.body.some(p => p.hits > 0 &&
+                    (p.type === ATTACK || p.type === RANGED_ATTACK))
+            });
+            if (danger.length > 0) {
+                const exit = creep.room.findExitTo(homeRoom);
+                const exitPos = creep.pos.findClosestByPath(exit);
+                if (exitPos) creep.moveTo(exitPos, { visualizePathStyle: { stroke: '#ff0000' } });
+                return;
+            }
+        }
+
         logistics.updateState(creep);
 
         if (creep.memory.working) {
@@ -32,8 +46,11 @@ module.exports = {
                 target = creep.room.storage;
             }
             if (target) {
+                const delivering = creep.store[RESOURCE_ENERGY];
                 const result = creep.transfer(target, RESOURCE_ENERGY);
-                if (result === ERR_NOT_IN_RANGE) {
+                if (result === OK) {
+                    Memory._remoteDelivered = (Memory._remoteDelivered || 0) + delivering;
+                } else if (result === ERR_NOT_IN_RANGE) {
                     creep.moveTo(target, { visualizePathStyle: { stroke: '#ffffff' } });
                 }
             }

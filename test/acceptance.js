@@ -2373,7 +2373,8 @@ section('E: E6 epoch — remote income activation and role scaling');
     shim.nextTick();
     shim.resetGame();
     const sysEpoch = require('sys.epoch');
-    global.Memory.remoteRoom = 'W22S25';
+    global.Memory._remoteDelivered = 10000;
+    global.Memory._e6Active = undefined;
 
     const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
     const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
@@ -2399,7 +2400,8 @@ section('E: E6 epoch — remote income activation and role scaling');
     shim.nextTick();
     shim.resetGame();
     const sysEpoch = require('sys.epoch');
-    global.Memory.remoteRoom = 'W22S25';
+    global.Memory._remoteDelivered = 10000;
+    global.Memory._e6Active = undefined;
 
     const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
     const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
@@ -2419,12 +2421,13 @@ section('E: E6 epoch — remote income activation and role scaling');
         `got id=${stateE2.id} baseId=${stateE2.baseId}`);
 }
 
-// E3: E6 does NOT activate when remoteRoom is unset
+// E3: E6 does NOT activate when _remoteDelivered is below threshold
 {
     shim.nextTick();
     shim.resetGame();
     const sysEpoch = require('sys.epoch');
-    global.Memory.remoteRoom = undefined;
+    global.Memory._remoteDelivered = 2000;
+    global.Memory._e6Active = undefined;
 
     const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
     const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
@@ -2439,17 +2442,18 @@ section('E: E6 epoch — remote income activation and role scaling');
     roomE3.storage = { store: { [RESOURCE_ENERGY]: 20000 } };
 
     const stateE3 = sysEpoch.run(roomE3);
-    assert('E3: no remoteRoom → stays in E5, not E6',
+    assert('E3: _remoteDelivered < 5000 → stays in E5, not E6',
         stateE3.id === 'E5_RCL4_STORAGE' || stateE3.baseId === 'E5_RCL4_STORAGE',
         `got id=${stateE3.id} baseId=${stateE3.baseId}`);
 }
 
-// E4: E6 activates when all three conditions are met
+// E4: E6 activates when demonstrated income and reserves are sufficient
 {
     shim.nextTick();
     shim.resetGame();
     const sysEpoch = require('sys.epoch');
-    global.Memory.remoteRoom = 'W22S25';
+    global.Memory._remoteDelivered = 6000;
+    global.Memory._e6Active = undefined;
 
     const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
     const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
@@ -2461,15 +2465,19 @@ section('E: E6 epoch — remote income activation and role scaling');
         energyCapacityAvailable: 1300,
         find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
     });
-    roomE4.storage = { store: { [RESOURCE_ENERGY]: 15000 } };
+    // Storage >= 100000 (surplus band) + _remoteDelivered >= 5000 → full roster
+    roomE4.storage = { store: { [RESOURCE_ENERGY]: 150000 } };
 
     const stateE4 = sysEpoch.run(roomE4);
-    assert('E4: rcl4 + storage 15k + remoteRoom → activates E6',
+    assert('E4: rcl4 + storage 150k + _remoteDelivered 6k → activates E6',
         stateE4.id === 'E6_RCL4_REMOTE_INCOME' || stateE4.baseId === 'E6_RCL4_REMOTE_INCOME',
         `got id=${stateE4.id} baseId=${stateE4.baseId}`);
+    assert('E4: _e6Active flag is set after activation',
+        Memory._e6Active === true,
+        `got ${Memory._e6Active}`);
 
     const upgraderRole = stateE4.roles.find(r => r.name === 'upgrader');
-    assert('E4: E6 upgrader target is 6',
+    assert('E4: E6 upgrader target is 6 in grow band (150k storage)',
         upgraderRole && upgraderRole.target === 6,
         `got ${upgraderRole && upgraderRole.target}`);
 
@@ -2481,6 +2489,153 @@ section('E: E6 epoch — remote income activation and role scaling');
     assert('E4: E6 policy reserveBands.surplus >= 200000',
         stateE4.policy.reserveBands && stateE4.policy.reserveBands.surplus >= 200000,
         `got ${stateE4.policy.reserveBands && stateE4.policy.reserveBands.surplus}`);
+}
+
+// ===========================================================================
+section('F: E6 hysteresis — activation/deactivation separation');
+// ===========================================================================
+
+// F1: once _e6Active is set, E6 persists when storage dips between 3000 and 10000
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+    global.Memory._remoteDelivered = 6000;
+    global.Memory._e6Active = true; // already unlocked from prior activation
+
+    const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
+    const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
+    global.Game.creeps = { miner_1: minerCreep, hauler_1: haulerCreep };
+
+    const roomF1 = shim.makeRoom({
+        name: 'F1_CASE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+    roomF1.storage = { store: { [RESOURCE_ENERGY]: 5000 } }; // dip below 10k but above 3k
+
+    const stateF1 = sysEpoch.run(roomF1);
+    assert('F1: _e6Active keeps E6 alive when storage dips to 5000 (above 3000 floor)',
+        stateF1.id === 'E6_RCL4_REMOTE_INCOME' || stateF1.baseId === 'E6_RCL4_REMOTE_INCOME',
+        `got id=${stateF1.id} baseId=${stateF1.baseId}`);
+}
+
+// F2: _e6Active is cleared and E6 drops to E5 when storage crashes below 3000
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+    global.Memory._remoteDelivered = 6000;
+    global.Memory._e6Active = true;
+
+    const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
+    const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
+    global.Game.creeps = { miner_1: minerCreep, hauler_1: haulerCreep };
+
+    const roomF2 = shim.makeRoom({
+        name: 'F2_CASE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+    roomF2.storage = { store: { [RESOURCE_ENERGY]: 1500 } }; // crash below 3000
+
+    const stateF2 = sysEpoch.run(roomF2);
+    assert('F2: storage crash to 1500 clears _e6Active and drops to E5',
+        stateF2.id === 'E5_RCL4_STORAGE' || stateF2.baseId === 'E5_RCL4_STORAGE',
+        `got id=${stateF2.id} baseId=${stateF2.baseId}`);
+    assert('F2: _e6Active flag is cleared after storage crash',
+        Memory._e6Active !== true,
+        `got ${Memory._e6Active}`);
+}
+
+// ===========================================================================
+section('G: Reserve band scaling — upgrader targets enforced by storage level');
+// ===========================================================================
+
+// G1: upgrader target is halved when storage is in the stabilize band (E6 policy)
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+    global.Memory._remoteDelivered = 8000;
+    global.Memory._e6Active = true;
+
+    const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
+    const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
+    global.Game.creeps = { miner_1: minerCreep, hauler_1: haulerCreep };
+
+    const roomG1 = shim.makeRoom({
+        name: 'G1_CASE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+    // E6 bands: recovery=10000, stabilize=50000 → stored 20000 is in stabilize band (scale=0.5)
+    roomG1.storage = { store: { [RESOURCE_ENERGY]: 20000 } };
+
+    const stateG1 = sysEpoch.run(roomG1);
+    const upgraderG1 = stateG1.roles.find(r => r.name === 'upgrader');
+    assert('G1: upgrader target halved in E6 stabilize band (20k storage, base 6)',
+        upgraderG1 && upgraderG1.target === 3,
+        `got ${upgraderG1 && upgraderG1.target}`);
+}
+
+// G2: upgrader target is full when storage is in surplus band
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+    global.Memory._remoteDelivered = 8000;
+    global.Memory._e6Active = true;
+
+    const minerCreep = { name: 'miner_1', memory: { role: 'miner' } };
+    const haulerCreep = { name: 'hauler_1', memory: { role: 'hauler' } };
+    global.Game.creeps = { miner_1: minerCreep, hauler_1: haulerCreep };
+
+    const roomG2 = shim.makeRoom({
+        name: 'G2_CASE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+    // surplus >= 200000 → scale=1, full target
+    roomG2.storage = { store: { [RESOURCE_ENERGY]: 250000 } };
+
+    const stateG2 = sysEpoch.run(roomG2);
+    const upgraderG2 = stateG2.roles.find(r => r.name === 'upgrader');
+    assert('G2: upgrader target is full (6) in E6 surplus band (250k storage)',
+        upgraderG2 && upgraderG2.target === 6,
+        `got ${upgraderG2 && upgraderG2.target}`);
+}
+
+// ===========================================================================
+section('H: Remote roles excluded from colony wipe-recovery count');
+// ===========================================================================
+
+// H: rminer alive in another room must not suppress home-room wipe recovery
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysEpoch = require('sys.epoch');
+
+    // Only a remote miner alive — home colony is wiped
+    global.Game.creeps = {
+        rminer_1: { name: 'rminer_1', memory: { role: 'rminer' }, ticksToLive: 800 }
+    };
+
+    const roomH = shim.makeRoom({
+        name: 'H_REMOTE_WIPE',
+        controller: { level: 4 },
+        energyCapacityAvailable: 1300,
+        find: { [FIND_MY_STRUCTURES]: [], [FIND_HOSTILE_CREEPS]: [], [FIND_SOURCES]: [] }
+    });
+
+    const stateH = sysEpoch.run(roomH);
+    assert('H: rminer alive in remote room does not suppress home wipe recovery',
+        stateH.id === 'O0_WIPE_RECOVERY',
+        `got ${stateH.id}`);
 }
 
 // ===========================================================================

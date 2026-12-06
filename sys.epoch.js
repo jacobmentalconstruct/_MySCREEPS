@@ -108,13 +108,22 @@ const EPOCHS = [
         ]
     },
     {
-        // Remote income is confirmed flowing: storage has meaningful energy and a
-        // remote room is active. Burn surplus into RCL5 aggressively.
+        // Remote income is confirmed by demonstrated deliveries, not by the
+        // authorization flag alone. Requires evidence (>= 5000 energy delivered
+        // home) and meaningful reserves. A persistent flag provides hysteresis:
+        // once unlocked, E6 remains active until storage crashes below 3000.
         id: 'E6_RCL4_REMOTE_INCOME',
-        enterWhen: (room, ctx) => ctx.rcl >= 4 &&
-            room.storage &&
-            room.storage.store[RESOURCE_ENERGY] >= 10000 &&
-            Memory.remoteRoom,
+        enterWhen: (room, ctx) => {
+            if (ctx.rcl < 4 || !room.storage) return false;
+            const stored = room.storage.store[RESOURCE_ENERGY];
+            if (stored >= 10000 && (Memory._remoteDelivered || 0) >= 5000) {
+                Memory._e6Active = true;
+            }
+            if (Memory._e6Active && stored < 3000) {
+                Memory._e6Active = false;
+            }
+            return Memory._e6Active === true;
+        },
         policy: {
             minReserve: 1500,
             allowDirectHarvest: false,
@@ -334,6 +343,27 @@ function resolve(room) {
         active = Object.assign({}, active, {
             roles: active.roles.map(r => r.name === 'helper' ? Object.assign({}, r, { target: ht }) : r)
         });
+    }
+
+    // Enforce reserve bands: scale upgrader targets relative to storage level.
+    // Without storage the buffer cannot be measured; skip silently.
+    // downgradeCritical overlay adds +1 upgrader independently and is not affected.
+    const rBands = active.policy.reserveBands;
+    if (rBands && room.storage) {
+        const stored = room.storage.store[RESOURCE_ENERGY];
+        let scale;
+        if (stored < rBands.recovery)    scale = 0;
+        else if (stored < rBands.stabilize) scale = 0.5;
+        else if (stored < rBands.grow)   scale = 0.75;
+        else                              scale = 1;
+        if (scale < 1) {
+            active = Object.assign({}, active, {
+                roles: active.roles.map(r => {
+                    if (r.name !== 'upgrader') return r;
+                    return Object.assign({}, r, { target: Math.floor(r.target * scale) });
+                })
+            });
+        }
     }
 
     tickCache[room.name] = active;

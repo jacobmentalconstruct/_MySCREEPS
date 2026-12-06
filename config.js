@@ -7,7 +7,10 @@
 // Roles driven by an individual controller rather than colony automation.
 // Excluded from workforce counts so an experimental body cannot suppress
 // wipe recovery in sys.epoch or sys.spawner.
-const INDEPENDENT_ROLES = ['player', 'protege'];
+// Remote ops roles (rminer, rhauler, rmaintain) and tactical ops (claimer,
+// raider) are excluded: a home-room wipe must trigger RECOVERY_OVERRIDE
+// even when these bodies are still alive in other rooms.
+const INDEPENDENT_ROLES = ['player', 'protege', 'claimer', 'raider', 'rminer', 'rhauler', 'rmaintain'];
 
 module.exports = {
     independentRoles: INDEPENDENT_ROLES,

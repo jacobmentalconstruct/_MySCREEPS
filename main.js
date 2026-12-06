@@ -388,15 +388,22 @@ module.exports.loop = function () {
 
         // Claimers get spawn priority over the colony queue while a target is set.
         if (Memory.claimerTarget && !primarySpawn.spawning) {
-            const cQuota = Memory.claimerQuota || 1;
-            const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
-            const active = claimers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
-            if (active.length < cQuota) {
-                const cap = primarySpawn.room.energyCapacityAvailable;
-                const body = cap >= 1300 ? [CLAIM, CLAIM, MOVE, MOVE] : [CLAIM, MOVE, MOVE];
-                primarySpawn.spawnCreep(body, 'claimer_' + Game.time, {
-                    memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
-                });
+            const targetRoomObj = Game.rooms[Memory.claimerTarget];
+            if (targetRoomObj && targetRoomObj.controller && targetRoomObj.controller.my) {
+                console.log(`[main] ${Memory.claimerTarget} controller claimed — claimer ops halted automatically`);
+                delete Memory.claimerTarget;
+                delete Memory.claimerQuota;
+            } else {
+                const cQuota = Memory.claimerQuota || 1;
+                const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
+                const active = claimers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+                if (active.length < cQuota) {
+                    const cap = primarySpawn.room.energyCapacityAvailable;
+                    const body = cap >= 1300 ? [CLAIM, CLAIM, MOVE, MOVE] : [CLAIM, MOVE, MOVE];
+                    primarySpawn.spawnCreep(body, 'claimer_' + Game.time, {
+                        memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
+                    });
+                }
             }
         }
 
@@ -446,7 +453,7 @@ module.exports.loop = function () {
         const activeM = rminers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
         if (activeM.length < mQuota) {
             primarySpawn.spawnCreep([WORK, WORK, WORK, WORK, WORK, MOVE, MOVE, MOVE], 'rminer_' + Game.time, {
-                memory: { role: 'rminer', targetRoom: rRoom }
+                memory: { role: 'rminer', targetRoom: rRoom, homeRoom: homeRoom }
             });
         } else {
             const rhaulers = Object.values(Game.creeps).filter(c => c.memory.role === 'rhauler' && c.memory.targetRoom === rRoom);
