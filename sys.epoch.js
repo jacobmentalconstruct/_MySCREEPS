@@ -254,19 +254,26 @@ function resolve(room) {
     }
 
     if (ctx.respawnProtected && ctx.creeps > 0) {
+        // GROWTH must not override SIEGE: if we are already in a siege overlay,
+        // preserve at least one repairer and the existing rampartTarget so that
+        // defenders can maintain ramparts during the boost period.
+        const underSiege = active.id === 'O1_SIEGE_ALERT';
         const boomExtra = 2 + Math.floor(Math.max(0, ctx.boxEnergy - 1000) / 500);
         const boomCap = 9;
         const boosted = active.roles.map(r => {
             if (r.name === 'upgrader') return Object.assign({}, r, { target: Math.min(r.target + boomExtra, boomCap) });
             if (r.name === 'builder') return Object.assign({}, r, { target: Math.max(r.target, 2) });
-            if (r.name === 'repairer') return Object.assign({}, r, { target: 0 });
+            if (r.name === 'repairer') return Object.assign({}, r, { target: underSiege ? Math.max(r.target, 1) : 0 });
             if (r.name === 'helper') return Object.assign({}, r, { target: 0 });
             return r;
         });
         active = Object.assign({}, active, {
             id: active.id + '_BOOST',
             roles: boosted,
-            policy: Object.assign({}, active.policy, { allowHelper: false, rampartTarget: 0 })
+            policy: Object.assign({}, active.policy, {
+                allowHelper: false,
+                rampartTarget: underSiege ? active.policy.rampartTarget : 0
+            })
         });
     }
 

@@ -1892,6 +1892,98 @@ section('sys.hud — panel width adapts to content, never overflows (found live)
 }
 
 // ===========================================================================
+section('sys.epoch — overlay precedence: SIEGE must not be zeroed by GROWTH (found live)');
+// ===========================================================================
+{
+    // Memory.respawnBoost=true (GROWTH) was active while the room was live.
+    // The old code applied respawnBoost *after* O1_SIEGE_ALERT, so any
+    // hostile contact during the boost window would zero rampartTarget and
+    // drop repairer to 0 — erasing the defensive overlay entirely.
+    const sysEpoch = require('sys.epoch');
+
+    // ── case 1: SIEGE active, respawnBoost also true ──────────────────────
+    shim.nextTick();
+    shim.resetGame();
+    global.Memory.respawnBoost = true;
+    global.Memory.allyRooms = [];
+    global.Memory.allies = [];
+
+    // Populate: enough creeps that RECOVERY path is skipped, with both
+    // miner and hauler so the urgent-top-up path is also skipped.
+    global.Game.creeps = {
+        miner_1:   { name: 'miner_1',   memory: { role: 'miner'   } },
+        hauler_1:  { name: 'hauler_1',  memory: { role: 'hauler'  } },
+        hauler_2:  { name: 'hauler_2',  memory: { role: 'hauler'  } },
+        upgrader_1:{ name: 'upgrader_1',memory: { role: 'upgrader'} }
+    };
+
+    const armedHostile = {
+        owner: { username: 'Enemy' },
+        body: [{ type: ATTACK, hits: 100 }, { type: MOVE, hits: 100 }]
+    };
+
+    const siegeBoostRoom = shim.makeRoom({
+        name: 'SIEGE_BOOST',
+        rcl: 3,
+        energyCapacityAvailable: 800,
+        find: {
+            [FIND_MY_STRUCTURES]:  [{ structureType: STRUCTURE_TOWER }],
+            [FIND_HOSTILE_CREEPS]: [armedHostile],
+            [FIND_SOURCES]:        [{ id: 's1', pos: { x: 10, y: 10 } }]
+        }
+    });
+
+    const state = sysEpoch.run(siegeBoostRoom);
+
+    assert('SIEGE+GROWTH: epoch id contains SIEGE (siege takes precedence as base)',
+        state.id.includes('SIEGE'), `got ${state.id}`);
+
+    assert('SIEGE+GROWTH: rampartTarget is NOT zeroed by GROWTH overlay',
+        state.policy.rampartTarget > 0,
+        `rampartTarget=${state.policy.rampartTarget} — GROWTH erased SIEGE defensive requirement`);
+
+    const repairerEntry = state.roles.find(r => r.name === 'repairer');
+    assert('SIEGE+GROWTH: at least one repairer is maintained during siege',
+        !repairerEntry || repairerEntry.target >= 1,
+        `repairer target=${repairerEntry ? repairerEntry.target : 'missing'}`);
+
+    // ── case 2: respawnBoost alone (no siege) — repairer/helper still zero ─
+    shim.nextTick();
+    shim.resetGame();
+    global.Memory.respawnBoost = true;
+    global.Memory.allyRooms = [];
+    global.Memory.allies = [];
+    global.Game.creeps = {
+        miner_1:   { name: 'miner_1',   memory: { role: 'miner'   } },
+        hauler_1:  { name: 'hauler_1',  memory: { role: 'hauler'  } },
+        upgrader_1:{ name: 'upgrader_1',memory: { role: 'upgrader'} }
+    };
+
+    const boostOnlyRoom = shim.makeRoom({
+        name: 'BOOST_ONLY',
+        rcl: 3,
+        energyCapacityAvailable: 800,
+        find: {
+            [FIND_MY_STRUCTURES]:  [{ structureType: STRUCTURE_TOWER }],
+            [FIND_HOSTILE_CREEPS]: [],
+            [FIND_SOURCES]:        [{ id: 's1', pos: { x: 10, y: 10 } }]
+        }
+    });
+
+    const boostState = sysEpoch.run(boostOnlyRoom);
+
+    assert('GROWTH only: repairer is zeroed when no siege (boost behavior preserved)',
+        !boostState.roles.find(r => r.name === 'repairer' && r.target > 0),
+        `repairer should be 0 during peaceful boost`);
+
+    assert('GROWTH only: upgrader target is boosted above base',
+        (boostState.roles.find(r => r.name === 'upgrader') || {}).target > 2,
+        `upgrader target=${(boostState.roles.find(r => r.name === 'upgrader') || {}).target}`);
+
+    global.Memory.respawnBoost = false;
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);
