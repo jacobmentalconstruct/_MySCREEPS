@@ -8,7 +8,6 @@ Usage:
 
 Default output: ./_ScreepsBRAIN_project_filedump.md
 Only files tracked by git are included (uses `git ls-files`).
-sys.epoch.js is gitignored live-tuning; it is noted but not embedded.
 """
 from __future__ import annotations
 
@@ -91,16 +90,9 @@ def main() -> None:
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     head = f"# _ScreepsBRAIN — project filedump\n\nGenerated: {ts}\n\n"
 
-    # Note about live-tuned file that is intentionally excluded
-    epoch_note = (
-        "> **`sys.epoch.js`** is gitignored live-tuning (never committed by design).\n"
-        "> The reviewer will not see the operator's current epoch/role targets here;\n"
-        "> share it separately if relevant.\n\n"
-    )
-
     tree_section = f"## File tree\n\n```\n{build_tree(files)}\n```\n\n"
 
-    sections = [head, epoch_note, tree_section, "## Source files\n\n"]
+    sections = [head, tree_section, "## Source files\n\n"]
     for rel in files:
         sections.append(render_file(rel))
 
