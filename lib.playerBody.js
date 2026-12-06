@@ -143,7 +143,7 @@ function recordRoomSighting(room, allies) {
         .length;
 
     Memory.roomAtlas[room.name] = {
-        discoveredAt: existing ? existing.discoveredAt : Game.time,
+        discoveredAt: (existing && existing.discoveredAt) ? existing.discoveredAt : Game.time,
         lastSeen: Game.time,
         sources: sources,
         mineral: mineral,

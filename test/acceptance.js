@@ -1175,6 +1175,19 @@ section('lib.playerBody — recordRoomSighting (room atlas, real engine state)')
             global.Memory.roomAtlas.ATLAS_ROOM_3.lastSeen > discoveredAt);
     }
 
+    // -- discoveredAt backfills for an entry that predates the field --------
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const room = { name: 'ATLAS_ROOM_3B', find: () => [], controller: null };
+        if (!global.Memory.roomAtlas) global.Memory.roomAtlas = {};
+        global.Memory.roomAtlas.ATLAS_ROOM_3B = { lastSeen: Game.time - 200, sources: [], mineral: null, controller: null };
+
+        playerBody.recordRoomSighting(room);
+        assert('recordRoomSighting: a legacy entry with no discoveredAt is backfilled to the current tick, not left undefined',
+            global.Memory.roomAtlas.ATLAS_ROOM_3B.discoveredAt === Game.time);
+    }
+
     // -- Hostile creeps are counted, allies and own creeps are not ----------
     {
         shim.nextTick();
