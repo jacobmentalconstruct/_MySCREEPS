@@ -110,7 +110,8 @@ function makeRoom(opts) {
                 `supply opts.find[${type}] explicitly rather than defaulting to []`
             );
         },
-        getTerrain: () => ({ get: () => (opts.terrain || 0) })
+        getTerrain: () => ({ get: () => (opts.terrain || 0) }),
+        visual: new RoomVisual()
     };
 }
 

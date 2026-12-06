@@ -2153,6 +2153,113 @@ section('Operation Stronghold — B1: E5_RCL4_STORAGE epoch activates at RCL4');
 }
 
 // ===========================================================================
+section('C: Claimer pressure scaling');
+// ===========================================================================
+
+// C1: claim() console command accepts quota
+{
+    shim.resetGame();
+    global.claim('W22S25', 2);
+    assert('C1: claim() sets claimerTarget',
+        Memory.claimerTarget === 'W22S25',
+        `got ${Memory.claimerTarget}`);
+    assert('C1: claim() sets claimerQuota',
+        Memory.claimerQuota === 2,
+        `got ${Memory.claimerQuota}`);
+    global.claim();
+    assert('C1: claim() off clears claimerTarget',
+        Memory.claimerTarget === undefined,
+        `got ${Memory.claimerTarget}`);
+    assert('C1: claim() off clears claimerQuota',
+        Memory.claimerQuota === undefined,
+        `got ${Memory.claimerQuota}`);
+}
+
+// C2: auto-spawn uses double-CLAIM body when capacity >= 1300
+{
+    shim.nextTick();
+    shim.resetGame();
+    Memory.claimerTarget = 'W22S25';
+    Memory.claimerQuota = 1;
+
+    const spawnCalls = [];
+    const room = shim.makeRoom({
+        name: 'W22S24',
+        energyAvailable: 1300,
+        energyCapacityAvailable: 1300,
+        controller: { level: 4 },
+        find: {}
+    });
+    // For main-loop integration: return [] for any unstubbed find type
+    const origFind = room.find.bind(room);
+    room.find = (type, opts) => { try { return origFind(type, opts); } catch (_) { return []; } };
+    const spawnObj = {
+        name: 'FirstHome_Spawn',
+        spawning: null,
+        room: room,
+        spawnCreep: (body, name, opts) => { spawnCalls.push({ body, name, opts }); return OK; }
+    };
+    Game.spawns = { FirstHome_Spawn: spawnObj };
+    Game.rooms = { W22S24: room };
+
+    const mainMod = require('main');
+    mainMod.loop();
+
+    assert('C2: claimer spawned with double-CLAIM body at 1300 capacity',
+        spawnCalls.length >= 1 &&
+        spawnCalls.some(c => c.opts.memory.role === 'claimer' && c.body.filter(p => p === CLAIM).length === 2),
+        `got spawn calls: ${JSON.stringify(spawnCalls.map(c => ({ role: c.opts.memory.role, body: c.body })))}`);
+}
+
+// C3: auto-spawn respects quota (spawns when active < quota)
+{
+    shim.nextTick();
+    shim.resetGame();
+    Memory.claimerTarget = 'W22S25';
+    Memory.claimerQuota = 2;
+
+    const spawnCalls = [];
+    const room = shim.makeRoom({
+        name: 'W22S24',
+        energyAvailable: 800,
+        energyCapacityAvailable: 800,
+        controller: { level: 3 },
+        find: {}
+    });
+    const origFind3 = room.find.bind(room);
+    room.find = (type, opts) => { try { return origFind3(type, opts); } catch (_) { return []; } };
+    const spawnObj = {
+        name: 'FirstHome_Spawn',
+        spawning: null,
+        room: room,
+        spawnCreep: (body, name, opts) => { spawnCalls.push({ body, name, opts }); return OK; }
+    };
+    Game.spawns = { FirstHome_Spawn: spawnObj };
+    Game.rooms = { W22S24: room };
+    Game.creeps = {
+        claimer_existing: {
+            name: 'claimer_existing',
+            memory: { role: 'claimer' },
+            ticksToLive: 500,
+            room: { name: 'W22S25' },
+            pos: { x: 25, y: 25, findClosestByRange: () => null },
+            say: () => OK
+        }
+    };
+
+    const mainMod = require('main');
+    mainMod.loop();
+
+    const claimerCalls = spawnCalls.filter(c => c.opts.memory.role === 'claimer');
+    assert('C3: spawns second claimer when active(1) < quota(2)',
+        claimerCalls.length >= 1,
+        `got ${claimerCalls.length} claimer spawn calls`);
+    assert('C3: uses single-CLAIM body at 800 capacity',
+        claimerCalls.length >= 1 && claimerCalls[0].body.filter(p => p === CLAIM).length === 1,
+        `got body: ${claimerCalls.length ? JSON.stringify(claimerCalls[0].body) : 'none'}`);
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);

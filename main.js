@@ -109,6 +109,7 @@ global.help = function () {
         'raid("W22S25",3)   Same with custom quota',
         'raid()             Stop raiding',
         'claim("W22S25")    Start claiming a room (auto-respawns claimer)',
+        'claim("W22S25",2)  Claim with 2 simultaneous claimers',
         'claim()            Stop claiming',
         'maintain("W22S25") Maintain a claimed room (auto-respawns cheap upgrader)',
         'maintain()         Stop maintaining',
@@ -133,13 +134,15 @@ global.raid = function (room, quota) {
     return `Raid ON → ${room} (quota: ${Memory.raidQuota || 2}). Raiders will auto-respawn.`;
 };
 
-global.claim = function (room) {
+global.claim = function (room, quota) {
     if (!room) {
         delete Memory.claimerTarget;
+        delete Memory.claimerQuota;
         return 'Claiming OFF — no new claimers will spawn.';
     }
     Memory.claimerTarget = room;
-    return `Claiming ON → ${room}. Claimer will auto-respawn until room is yours.`;
+    if (quota) Memory.claimerQuota = quota;
+    return `Claiming ON → ${room} (quota: ${Memory.claimerQuota || 1}). Claimers will auto-respawn.`;
 };
 
 global.remote = function (room, miners, haulers) {
@@ -170,7 +173,7 @@ global.opsStatus = function () {
         ? `Raid: ON → ${Memory.raidTarget} (quota: ${Memory.raidQuota || 2})`
         : 'Raid: OFF');
     lines.push(Memory.claimerTarget
-        ? `Claim: ON → ${Memory.claimerTarget}`
+        ? `Claim: ON → ${Memory.claimerTarget} (×${Memory.claimerQuota || 1})`
         : 'Claim: OFF');
     lines.push(Memory.maintainRoom
         ? `Maintain: ON → ${Memory.maintainRoom}`
@@ -414,12 +417,15 @@ module.exports.loop = function () {
         }
     }
 
-    // Auto-respawn claimer while Memory.claimerTarget is set.
+    // Auto-respawn claimers while Memory.claimerTarget is set.
     if (Memory.claimerTarget && primarySpawn && !primarySpawn.spawning) {
+        const cQuota = Memory.claimerQuota || 1;
         const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
         const active = claimers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
-        if (active.length === 0) {
-            primarySpawn.spawnCreep([CLAIM, MOVE, MOVE], 'claimer_' + Game.time, {
+        if (active.length < cQuota) {
+            const cap = primarySpawn.room.energyCapacityAvailable;
+            const body = cap >= 1300 ? [CLAIM, CLAIM, MOVE, MOVE] : [CLAIM, MOVE, MOVE];
+            primarySpawn.spawnCreep(body, 'claimer_' + Game.time, {
                 memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
             });
         }
