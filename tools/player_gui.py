@@ -402,6 +402,7 @@ class PlayerGUI:
             side="left", fill="x", expand=True, padx=(4, 0))
 
         ttk.Button(btns, text="Telemetry snapshot", command=self._on_telemetry).pack(fill="x", pady=2)
+        ttk.Button(btns, text="Room scan (player)", command=self._on_room_scan).pack(fill="x", pady=2)
 
         # --- Status panel ---------------------------------------------
         status_frame = ttk.LabelFrame(main, text="Status")
@@ -1068,6 +1069,57 @@ class PlayerGUI:
             self.root.clipboard_clear(),
             self.root.clipboard_append(text.get("1.0", "end")),
             self._log("Telemetry copied to clipboard.")
+        )).pack(side="left")
+        ttk.Button(btn_frame, text="Close", command=win.destroy).pack(side="right")
+
+    def _on_room_scan(self) -> None:
+        self._log("Requesting room scan from player...")
+
+        def fn():
+            order_id = f"scan_{int(time.time()*1000)}"
+            self.client.post_user_memory("player.order", {
+                "id": order_id, "type": "scan"
+            })
+            time.sleep(4)
+            data = self.client.get_user_memory("player.lastScan")
+            return data
+
+        def done(result, error):
+            if error:
+                self._log(f"Room scan failed: {error}")
+                return
+            if not result or not isinstance(result, dict):
+                self._log("No scan data yet (player may not have ticked).")
+                return
+            scan_text = result.get("text", "(no text)")
+            self._show_scan_popup(scan_text, result.get("room", "?"), result.get("tick", "?"))
+            self._log(f"Room scan captured: {result.get('room', '?')} @ tick {result.get('tick', '?')}")
+
+        self._run_async(fn, done)
+
+    def _show_scan_popup(self, scan_text: str, room: str, tick) -> None:
+        win = tk.Toplevel(self.root)
+        win.title(f"Room Scan — {room} @ tick {tick}")
+        win.configure(bg=UI_BG)
+        win.geometry("620x500")
+
+        text = tk.Text(win, wrap="word", background=UI_PANEL_BG, foreground=UI_TEXT,
+                       insertbackground=UI_TEXT, relief="flat", highlightthickness=1,
+                       highlightbackground=UI_BORDER, font=("Consolas", 9))
+        scroll = ttk.Scrollbar(win, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        text.pack(fill="both", expand=True)
+
+        text.insert("1.0", scan_text)
+        text.configure(state="disabled")
+
+        btn_frame = ttk.Frame(win)
+        btn_frame.pack(fill="x", pady=4, padx=4)
+        ttk.Button(btn_frame, text="Copy to clipboard", command=lambda: (
+            self.root.clipboard_clear(),
+            self.root.clipboard_append(text.get("1.0", "end")),
+            self._log("Room scan copied to clipboard.")
         )).pack(side="left")
         ttk.Button(btn_frame, text="Close", command=win.destroy).pack(side="right")
 
