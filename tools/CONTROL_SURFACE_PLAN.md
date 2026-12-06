@@ -128,13 +128,28 @@ Declared once, consumed by whichever tranche below names them.
 
 ## Tranches
 
-**Tranche P1 — Resize + theme match.** Add row/column weight configuration
-throughout `tools/player_gui.py`'s grid layout so panels actually resize.
-Replace the ad hoc color constants with a small Screeps-matched dark-grey
-palette (panel background, border, accent) applied consistently across the
-canvas, buttons, and text panels. No new data fetched, no new orders
-issued.
+**Tranche P1 — Resize + theme match.** *Status: implemented.* Add row/column
+weight configuration throughout `tools/player_gui.py`'s grid layout so
+panels actually resize. Replace the ad hoc color constants with a small
+Screeps-matched dark-grey palette (panel background, border, accent)
+applied consistently across the canvas, buttons, and text panels. No new
+data fetched, no new orders issued.
 *Stop conditions: G1, G2.*
+
+> **Parked.** `root`/`main` now carry explicit `rowconfigure`/
+> `columnconfigure` weights (canvas column fixed, controls column and the
+> feedback-log row absorb extra space). `UI_BG`/`UI_PANEL_BG`/`UI_BORDER`/
+> `UI_TEXT`/`UI_ACCENT` constants hold the Screeps-matched dark-grey
+> palette, applied via a `ttk.Style` using the `"clam"` base theme (the
+> only built-in ttk theme that reliably honors color overrides on Windows)
+> plus direct `tk.Text` options for the two panels that `ttk.Style` cannot
+> reach. Verified: the script starts and runs without exception under the
+> new theme (`tk.Text` does not actually support `-disabledforeground`,
+> caught live and removed — a real option that doesn't exist on that
+> widget, not a typo). Not yet verified: visual comparison against the
+> live Screeps client and an interactive resize check (G1/G2's own
+> verification column) — both need the operator's own eyes on the running
+> window, which is the next provisional step.
 
 **Tranche P2 — Room-to-room navigation.** Add four arrow controls around
 the room canvas. Each reads the loaded room's exits (GET-only map data) to

@@ -40,6 +40,16 @@ STRUCTURE_MINE_COLOR = "#66ff99"
 STRUCTURE_OTHER_COLOR = "#888888"
 CREEP_COLORS = {"me": "#55ff55", "ally": "#00ffcc", "hostile": "#ff3333"}
 
+# UI chrome only -- matched to the Screeps client's own dark-grey panel
+# theme (window < panel < border, lightest to darkest-to-lightest), not an
+# arbitrary palette. Does not touch the terrain/marker colors above, which
+# are semantic data-visualization colors, not theme chrome.
+UI_BG = "#15171a"        # outermost window background
+UI_PANEL_BG = "#23262b"  # frames, label frames, text panels
+UI_BORDER = "#3a3f46"    # borders, button face, entry field
+UI_TEXT = "#c8ccd1"
+UI_ACCENT = "#f0ad4e"    # Screeps' own amber, used sparingly (titles, hover)
+
 
 class PlayerGUI:
     def __init__(self, root: tk.Tk, room: str, shard: str):
@@ -55,14 +65,32 @@ class PlayerGUI:
         self.last_survey: dict = {}
 
         root.title(f"Player Surface — {room}")
+        self._apply_theme(root)
+
+        # Only the root's single cell needs a weight here -- main itself
+        # carries the real layout weights below, so its own growth is what
+        # lets every panel inside it actually resize with the window.
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(0, weight=1)
 
         main = ttk.Frame(root, padding=8)
         main.grid(row=0, column=0, sticky="nsew")
+        # Column 0 (canvas) is a fixed-size room view and does not stretch.
+        # Column 1 (controls/panels) absorbs any extra width. Among its rows,
+        # only the feedback log (row 3) absorbs extra height -- the room
+        # selector, buttons and status panel stay their natural size.
+        main.columnconfigure(0, weight=0)
+        main.columnconfigure(1, weight=1)
+        main.rowconfigure(0, weight=0)
+        main.rowconfigure(1, weight=0)
+        main.rowconfigure(2, weight=0)
+        main.rowconfigure(3, weight=1)
 
         # --- Canvas -----------------------------------------------------
         self.canvas = tk.Canvas(main, width=CANVAS_PX, height=CANVAS_PX,
-                                 background="#111111", highlightthickness=1)
-        self.canvas.grid(row=0, column=0, rowspan=6, padx=(0, 8))
+                                 background=UI_BG, highlightthickness=1,
+                                 highlightbackground=UI_BORDER)
+        self.canvas.grid(row=0, column=0, rowspan=6, padx=(0, 8), sticky="n")
         self.canvas.bind("<Button-1>", self._on_canvas_click)
 
         # --- Room selector ------------------------------------------------
@@ -89,19 +117,55 @@ class PlayerGUI:
         # --- Status panel ---------------------------------------------
         status_frame = ttk.LabelFrame(main, text="Status")
         status_frame.grid(row=2, column=1, sticky="ew", pady=4)
-        self.status_text = tk.Text(status_frame, width=36, height=10, state="disabled")
+        self.status_text = tk.Text(status_frame, width=36, height=10, state="disabled",
+                                    background=UI_PANEL_BG, foreground=UI_TEXT,
+                                    insertbackground=UI_TEXT,
+                                    relief="flat", highlightthickness=1,
+                                    highlightbackground=UI_BORDER)
         self.status_text.pack(fill="both")
 
         # --- Feedback / command log --------------------------------------
         log_frame = ttk.LabelFrame(main, text="Feedback")
         log_frame.grid(row=3, column=1, sticky="nsew")
-        self.log_text = tk.Text(log_frame, width=36, height=14, state="disabled")
+        log_frame.columnconfigure(0, weight=1)
+        log_frame.rowconfigure(0, weight=1)
+        self.log_text = tk.Text(log_frame, width=36, height=14, state="disabled",
+                                 background=UI_PANEL_BG, foreground=UI_TEXT,
+                                 insertbackground=UI_TEXT,
+                                 relief="flat", highlightthickness=1,
+                                 highlightbackground=UI_BORDER)
         self.log_text.pack(fill="both", expand=True)
 
         self._draw_grid()
         self._load_room()
         self._on_refresh()
         self.root.after(200, self._poll_work_queue)
+
+    # --- Theme ---------------------------------------------------------------
+    # ttk widgets ignore plain tk color options (no bg=/fg= on a ttk.Button),
+    # so matching them to the Screeps dark-grey palette goes through
+    # ttk.Style instead. The "clam" theme is used specifically because it is
+    # one of the few built-in ttk themes that actually honors custom colors
+    # on Windows -- the native "vista"/"winnative" themes largely ignore
+    # ttk.Style color overrides and would silently stay the OS default.
+    def _apply_theme(self, root: tk.Tk) -> None:
+        root.configure(background=UI_BG)
+        style = ttk.Style(root)
+        style.theme_use("clam")
+
+        style.configure(".", background=UI_PANEL_BG, foreground=UI_TEXT,
+                         fieldbackground=UI_BORDER)
+        style.configure("TFrame", background=UI_PANEL_BG)
+        style.configure("TLabel", background=UI_PANEL_BG, foreground=UI_TEXT)
+        style.configure("TLabelframe", background=UI_PANEL_BG, bordercolor=UI_BORDER)
+        style.configure("TLabelframe.Label", background=UI_PANEL_BG, foreground=UI_ACCENT)
+        style.configure("TButton", background=UI_BORDER, foreground=UI_TEXT,
+                         bordercolor=UI_BORDER)
+        style.map("TButton", background=[("active", UI_ACCENT)],
+                  foreground=[("active", UI_BG)])
+        style.configure("TCheckbutton", background=UI_PANEL_BG, foreground=UI_TEXT)
+        style.configure("TEntry", fieldbackground=UI_BORDER, foreground=UI_TEXT,
+                         bordercolor=UI_BORDER)
 
     # --- Logging -----------------------------------------------------------
 
