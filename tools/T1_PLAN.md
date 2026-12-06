@@ -1,8 +1,11 @@
 # T1 — Foundation: capture script + snapshot format
 
 **Kind:** Implementation
-**Lifecycle:** Active
-**Commissioned:** Pending approval
+**Lifecycle:** Implemented
+**Commissioned:** Approved and shipped -- `tools/screeps_capture.py` and
+`tools/capture.bat` exist and run (status corrected after an audit found
+this doc still read "pending approval" long after the work landed; S1
+re-verified directly: `python tools/screeps_capture.py --help` exits 0).
 
 ---
 

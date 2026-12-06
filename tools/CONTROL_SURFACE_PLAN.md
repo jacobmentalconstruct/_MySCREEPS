@@ -34,11 +34,15 @@ player/protégé order bridge entirely.
 
 **The "player" abstraction:** `Memory.player` is one order-bridge record
 bound to exactly one named creep (`mem.creep`), driven by `role.player.js`.
-`role.protege.js` is a second, structurally identical instance under
-`Memory.protege`. The binding of controller to body is fixed at spawn time
-(`doSpawn` creates the body and claims `mem.creep` in the same step). There
-is no notion of "target any screep" or "a named group of screeps" anywhere
-in the system today.
+`role.protege.js` is a second instance under `Memory.protege`, sharing the
+same order-bridge shape and spawn-time binding -- but not "structurally
+identical" (an audit caught this claim as stale): `role.protege.js` has
+since grown its own continuous-follow/wander/leash subsystem (`doFollow`,
+`chebyshev`, `nearestUnvisitedPOI`, `followTarget`) that `role.player.js`
+has no equivalent of. The binding of controller to body is fixed at spawn
+time (`doSpawn` creates the body and claims `mem.creep` in the same step).
+There is no notion of "target any screep" or "a named group of screeps"
+anywhere in the system today.
 
 **Hard constraint already established** (`PLAYER_SURFACE_PROPOSAL.md` §2):
 `POST /api/user/memory` is capped at 240/day — roughly one order every 6
@@ -96,18 +100,20 @@ An operator surface that:
 - Gains a short, explicitly agreed list of new player capabilities, not an
   open-ended one.
 
-### Open questions (block Tranche P4 only)
+### Open questions (block Tranche P4 only) — RESOLVED, see Tranche P4 below
 
-1. Should `dashboard.html` keep running as its own page (e.g. opened in a
-   browser, left as-is) with the Tkinter GUI remaining the actual control
-   surface, or should its panels be ported into native Tkinter widgets?
-   These are different mechanisms — Tkinter cannot render the page's own
-   CSS/JS, so "fold in" means either embedding a webview, reimplementing
-   the panels natively, or just adding a launcher button. Each has a real
-   cost difference.
-2. Is the audio-bank/synth section meant to live on the same operator
-   surface as Screeps controls, or is the shared "ScreepsBRAIN Control"
-   name the only thing connecting them?
+Both were answered once P4 was actually scoped and built; kept here for
+the record of what was asked, rather than deleted, but an audit flagged
+that leaving them phrased as open at this point in the doc (while the
+Tranche P4 section further down already shows them answered and built)
+reads as two different timelines in one file. Short answers, with the
+full reasoning in Tranche P4's own section:
+
+1. ~~Should `dashboard.html` keep running as its own page...~~ — **native
+   Tkinter only, no webview; `dashboard.html` is deleted.**
+2. ~~Is the audio-bank/synth section meant to live on the same operator
+   surface...~~ — **no: it moved to its own Settings popup, as a display
+   preference, not colony data.**
 
 ### Stop conditions
 

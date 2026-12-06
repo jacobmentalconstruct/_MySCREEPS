@@ -1,5 +1,8 @@
 .mapper/
 *.7z
+__pycache__/
+*.pyc
+nul
 # The operator's own live, in-progress colony tuning -- never committed by
 # design (an audit found this was only a convention, not enforced; it's
 # tracked in git history up to this point but no longer staged from here on).
