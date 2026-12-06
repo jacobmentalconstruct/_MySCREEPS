@@ -14,6 +14,9 @@ module.exports = {
         if (Game.time % 100 === 30) {
             this.placeTowers(room, spawn);
         }
+        if (Game.time % 100 === 35) {
+            this.placeStorage(room, spawn);
+        }
         if (Game.time % 100 === 40) {
             this.placeRamparts(room, spawn);
         }
@@ -196,6 +199,41 @@ module.exports = {
                 placed++;
             }
         }
+    },
+
+    placeStorage(room, spawn) {
+        if (room.controller.level < 4) return;
+
+        const existing = room.find(FIND_MY_STRUCTURES, {
+            filter: s => s.structureType === STRUCTURE_STORAGE
+        });
+        const sites = room.find(FIND_MY_CONSTRUCTION_SITES, {
+            filter: s => s.structureType === STRUCTURE_STORAGE
+        });
+        if (existing.length > 0 || sites.length > 0) return;
+
+        const terrain = room.getTerrain();
+        const occupied = new Set();
+        room.find(FIND_STRUCTURES).forEach(s => occupied.add(`${s.pos.x},${s.pos.y}`));
+        room.find(FIND_MY_CONSTRUCTION_SITES).forEach(s => occupied.add(`${s.pos.x},${s.pos.y}`));
+
+        const candidates = [];
+        for (let r = 2; r <= 4; r++) {
+            for (let dx = -r; dx <= r; dx++) {
+                for (let dy = -r; dy <= r; dy++) {
+                    if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+                    const x = spawn.pos.x + dx;
+                    const y = spawn.pos.y + dy;
+                    if (x < 2 || x > 47 || y < 2 || y > 47) continue;
+                    if (terrain.get(x, y) !== 0) continue;
+                    if (occupied.has(`${x},${y}`)) continue;
+                    candidates.push({ x, y, dist: spawn.pos.getRangeTo(x, y) });
+                }
+            }
+        }
+        if (candidates.length === 0) return;
+        candidates.sort((a, b) => a.dist - b.dist);
+        room.createConstructionSite(candidates[0].x, candidates[0].y, STRUCTURE_STORAGE);
     },
 
     placeRamparts(room, spawn) {

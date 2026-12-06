@@ -14,6 +14,8 @@ const sysRoads   = require('sys.roads');
 const teamNet    = require('sys.teamnet');
 const config     = require('config');
 
+const CODE_REV = 'd277d4e';
+
 const TN_HOOKS = {
     oldNote: () => {
         const sp = Object.values(Game.spawns)[0];
@@ -199,7 +201,7 @@ global.telemetry = function () {
 
     L.push('=== TELEMETRY SNAPSHOT ===');
     L.push(`Game.time: ${Game.time}`);
-    L.push(`Code rev: ${Memory._codeRev || 'unknown'}`);
+    L.push(`Code rev: ${CODE_REV}`);
 
     L.push('\n--- W22S24 Controller ---');
     if (homeCtrl) {
@@ -290,7 +292,7 @@ function collectTelemetryData() {
     const home = sp ? sp.room : null;
     const homeCtrl = home ? home.controller : null;
     const r25 = Game.rooms['W22S25'];
-    const data = { tick: Game.time, codeRev: Memory._codeRev || null };
+    const data = { tick: Game.time, codeRev: CODE_REV };
 
     if (homeCtrl) {
         data.home = {

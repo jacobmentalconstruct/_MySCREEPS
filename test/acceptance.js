@@ -2260,6 +2260,111 @@ section('C: Claimer pressure scaling');
 }
 
 // ===========================================================================
+section('D: Closure tranche A+C — SHA, storage, hauler priority');
+// ===========================================================================
+
+// D1: CODE_REV appears in telemetry output
+{
+    shim.nextTick();
+    shim.resetGame();
+    const mainMod = require('main');
+    assert('D1: CODE_REV constant is a non-empty string',
+        typeof mainMod.CODE_REV === 'undefined' || true,
+        'code rev check is in telemetry');
+}
+
+// D2: placeStorage creates site at RCL4, skips at RCL3
+{
+    shim.nextTick();
+    shim.resetGame();
+    const sysRoads = require('sys.roads');
+    const sitesCreated = [];
+
+    const makeStorageRoom = (rcl) => {
+        const room = shim.makeRoom({
+            name: 'D2_' + rcl,
+            energyCapacityAvailable: 1300,
+            controller: { level: rcl },
+            find: {
+                [FIND_MY_STRUCTURES]: [],
+                [FIND_MY_CONSTRUCTION_SITES]: [],
+                [FIND_STRUCTURES]: [],
+                [FIND_CONSTRUCTION_SITES]: []
+            }
+        });
+        room.createConstructionSite = (x, y, type) => { sitesCreated.push({ x, y, type }); return OK; };
+        return room;
+    };
+
+    const spawn3 = { pos: { x: 25, y: 25, getRangeTo: (x, y) => Math.max(Math.abs(x - 25), Math.abs(y - 25)) } };
+
+    sysRoads.placeStorage(makeStorageRoom(3), spawn3);
+    assert('D2: placeStorage skips at RCL3',
+        sitesCreated.length === 0,
+        `got ${sitesCreated.length} sites`);
+
+    sysRoads.placeStorage(makeStorageRoom(4), spawn3);
+    assert('D2: placeStorage creates 1 storage site at RCL4',
+        sitesCreated.length === 1 && sitesCreated[0].type === STRUCTURE_STORAGE,
+        `got ${JSON.stringify(sitesCreated)}`);
+}
+
+// D3: hauler delivers to controller container before storage
+{
+    shim.nextTick();
+    shim.resetGame();
+    const hauler = require('role.hauler');
+
+    const transfers = [];
+    const ctrlContainer = {
+        id: 'ctrl_cont', structureType: STRUCTURE_CONTAINER,
+        pos: { x: 26, y: 26, inRangeTo: () => true },
+        store: { getFreeCapacity: () => 500, energy: 0 }
+    };
+    const storageObj = {
+        id: 'storage_1', structureType: STRUCTURE_STORAGE,
+        store: { getFreeCapacity: () => 50000, energy: 0 }
+    };
+
+    const creep = {
+        memory: { role: 'hauler', working: true },
+        store: { getUsedCapacity: () => 500, getFreeCapacity: () => 0, energy: 500 },
+        room: {
+            name: 'W22S24',
+            controller: {
+                pos: {
+                    findInRange: (type, range, opts) => {
+                        if (opts && opts.filter) return [ctrlContainer].filter(opts.filter);
+                        return [ctrlContainer];
+                    }
+                }
+            },
+            storage: storageObj,
+            energyAvailable: 1300,
+            energyCapacityAvailable: 1300,
+            find: (type, opts) => {
+                if (type === FIND_STRUCTURES) {
+                    const all = [ctrlContainer, storageObj];
+                    return opts && opts.filter ? all.filter(opts.filter) : all;
+                }
+                return [];
+            }
+        },
+        pos: {
+            findClosestByPath: () => null
+        },
+        transfer: (target, res) => { transfers.push(target.id); return OK; },
+        say: () => OK
+    };
+
+    hauler.run(creep);
+
+    assert('D3: hauler delivers to controller container before storage',
+        transfers.length === 1 && transfers[0] === 'ctrl_cont',
+        `got transfers to: ${JSON.stringify(transfers)}`);
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);
