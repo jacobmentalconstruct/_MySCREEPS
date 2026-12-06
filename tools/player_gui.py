@@ -320,6 +320,23 @@ class PlayerGUI:
         self.canvas.grid(row=2, column=1)
         self.canvas.bind("<Button-1>", self._on_canvas_click)
 
+        # --- Room contents (text readout) ---------------------------------
+        # A plain label/value listing of whatever this surface already
+        # knows about the loaded room -- terrain composition, atlas data
+        # (owner/RCL/hostiles, if this room has ever been surveyed), and
+        # the last survey's own counts. Entirely built from data already
+        # cached (self.terrain_cache/self.atlas_cache/self.last_survey) --
+        # no new fetch of any kind, let alone a POST. Refreshed by
+        # _render_room_info, called wherever any of those three already
+        # update: _load_room, _load_atlas, _on_refresh.
+        room_info_frame = ttk.LabelFrame(canvas_frame, text="Room contents")
+        room_info_frame.grid(row=4, column=0, columnspan=3, pady=(8, 0), sticky="ew")
+        self.room_info_text = tk.Text(room_info_frame, width=50, height=10, state="disabled",
+                                       background=UI_PANEL_BG, foreground=UI_TEXT,
+                                       insertbackground=UI_TEXT, relief="flat",
+                                       highlightthickness=1, highlightbackground=UI_BORDER)
+        self.room_info_text.pack(fill="both", expand=True)
+
         # --- Room selector ------------------------------------------------
         top = ttk.Frame(main)
         top.grid(row=0, column=1, sticky="ew")
@@ -665,6 +682,7 @@ class PlayerGUI:
         if room in self.terrain_cache:
             self._draw_grid()
             self._refresh_minimap()
+            self._render_room_info()
             return
 
         def fetch():
@@ -677,6 +695,7 @@ class PlayerGUI:
             self.terrain_cache[room] = result
             self._draw_grid()
             self._refresh_minimap()
+            self._render_room_info()
             self._log(f"terrain loaded for {room}")
 
         self._run_async(fetch, done)
@@ -693,6 +712,7 @@ class PlayerGUI:
                 return
             self.atlas_cache = result or {}
             self._refresh_minimap()
+            self._render_room_info()
 
         self._run_async(fetch, done)
 
@@ -858,11 +878,61 @@ class PlayerGUI:
             if result.get("_survey"):
                 self.last_survey = result["_survey"]
             self._render_status()
+            self._render_room_info()
             self._redraw_markers()
             self.trace_btn.configure(
                 text="Stop trace" if result.get("_traceActive") else "Start trace")
 
         self._run_async(fn, done)
+
+    # --- Room contents rendering ---------------------------------------------
+    # A basic label/value readout of whatever this surface already knows
+    # about the loaded room -- no new fetch, GET or POST, of any kind.
+    # Deliberately plain: a first pass meant to show the data that's
+    # already here, not a final design for this panel.
+
+    def _render_room_info(self) -> None:
+        lines = [f"Room: {self.room}", ""]
+
+        terrain = self.terrain_cache.get(self.room, "")
+        if terrain:
+            counts = screeps_entities.analyse_terrain(terrain)
+            lines.append(f"Terrain: {counts['terrain_plains']} plain, "
+                          f"{counts['terrain_swamps']} swamp, "
+                          f"{counts['terrain_walls']} wall  (2500 tiles total)")
+        else:
+            lines.append("Terrain: not loaded yet")
+
+        atlas_entry = self.atlas_cache.get(self.room)
+        if atlas_entry:
+            controller = atlas_entry.get("controller")
+            if controller is not None:
+                owner = "mine" if controller.get("my") else (controller.get("owner") or "unowned")
+                lines.append(f"Controller: {owner}, RCL {controller.get('level', 0)}")
+            else:
+                lines.append("Controller: none")
+            lines.append(f"Hostile creeps last seen: {atlas_entry.get('hostileCreepCount', 0)}")
+            discovered = atlas_entry.get("discoveredAt")
+            if discovered is not None:
+                lines.append(f"First discovered: tick {discovered}")
+        else:
+            lines.append("Atlas: no recorded data for this room yet")
+
+        lines.append("")
+        survey = self.last_survey
+        if survey.get("room") == self.room:
+            lines.append(f"Survey (tick {survey.get('tick')}):")
+            lines.append(f"  Sources: {len(survey.get('sources', []))}")
+            lines.append(f"  Minerals: {len(survey.get('minerals', []))}")
+            lines.append(f"  Structures: {len(survey.get('structures', []))}")
+            lines.append(f"  Other creeps: {len(survey.get('creeps', []))}")
+        else:
+            lines.append("Survey: none for this room — click Survey room")
+
+        self.room_info_text.configure(state="normal")
+        self.room_info_text.delete("1.0", "end")
+        self.room_info_text.insert("1.0", "\n".join(lines))
+        self.room_info_text.configure(state="disabled")
 
     # --- Status rendering ---------------------------------------------------
 
