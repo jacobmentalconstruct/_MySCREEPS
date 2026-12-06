@@ -401,6 +401,8 @@ class PlayerGUI:
         ttk.Button(spawn_frame, text="Protégé", command=lambda: self._on_spawn("protege")).pack(
             side="left", fill="x", expand=True, padx=(4, 0))
 
+        ttk.Button(btns, text="Telemetry snapshot", command=self._on_telemetry).pack(fill="x", pady=2)
+
         # --- Status panel ---------------------------------------------
         status_frame = ttk.LabelFrame(main, text="Status")
         status_frame.grid(row=2, column=1, sticky="ew", pady=4)
@@ -961,6 +963,113 @@ class PlayerGUI:
                 text="Stop trace" if result.get("_traceActive") else "Start trace")
 
         self._run_async(fn, done)
+
+    def _on_telemetry(self) -> None:
+        self._log("Requesting telemetry snapshot...")
+
+        def fn():
+            self.client.post_user_memory("_telemetryRequest", True)
+            time.sleep(4)
+            data = self.client.get_user_memory("telemetry")
+            return data
+
+        def done(result, error):
+            if error:
+                self._log(f"telemetry failed: {error}")
+                return
+            if not result or not isinstance(result, dict):
+                self._log("No telemetry data yet (game may not have ticked).")
+                return
+            self._show_telemetry_popup(result)
+            self._log(f"Telemetry captured at tick {result.get('tick', '?')}")
+
+        self._run_async(fn, done)
+
+    def _show_telemetry_popup(self, data: dict) -> None:
+        win = tk.Toplevel(self.root)
+        win.title(f"Telemetry — tick {data.get('tick', '?')}")
+        win.configure(bg=UI_BG)
+        win.geometry("620x700")
+
+        text = tk.Text(win, wrap="word", background=UI_PANEL_BG, foreground=UI_TEXT,
+                       insertbackground=UI_TEXT, relief="flat", highlightthickness=1,
+                       highlightbackground=UI_BORDER, font=("Consolas", 9))
+        scroll = ttk.Scrollbar(win, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        text.pack(fill="both", expand=True)
+
+        lines = []
+        lines.append(f"=== TELEMETRY SNAPSHOT (tick {data.get('tick', '?')}) ===")
+        lines.append(f"Code rev: {data.get('codeRev', 'unknown')}")
+
+        h = data.get("home")
+        if h:
+            lines.append(f"\n--- W22S24 Controller ---")
+            pct = h['progress'] / h['progressTotal'] * 100 if h.get('progressTotal') else 0
+            lines.append(f"RCL: {h['rcl']}  progress: {h['progress']}/{h['progressTotal']} ({pct:.1f}%)")
+            lines.append(f"ticksToDowngrade: {h.get('ticksToDowngrade', '?')}")
+
+        r25 = data.get("w22s25")
+        lines.append(f"\n--- W22S25 Controller ---")
+        if r25:
+            lines.append(f"owner: {r25.get('owner', 'none')}  RCL: {r25.get('rcl')}  ticksToDowngrade: {r25.get('ticksToDowngrade')}")
+        else:
+            lines.append("(no visibility)")
+
+        lines.append(f"\n--- Epoch & Ops ---")
+        lines.append(f"epoch: {data.get('epoch')} (base: {data.get('epochBase')})")
+        ops = data.get("ops", {})
+        lines.append(f"maintainRoom: {ops.get('maintainRoom', 'OFF')}")
+        lines.append(f"remoteRoom: {ops.get('remoteRoom', 'OFF')}  miners: {ops.get('remoteMiners', '-')}  haulers: {ops.get('remoteHaulers', '-')}")
+        lines.append(f"raidTarget: {ops.get('raidTarget', 'OFF')}  claimerTarget: {ops.get('claimerTarget', 'OFF')}")
+
+        lines.append(f"\n--- Creeps by role ---")
+        creeps = data.get("creeps", {})
+        for role in sorted(creeps.keys()):
+            clist = creeps[role]
+            ttls = [str(c.get("ttl", "?")) for c in clist]
+            lines.append(f"  {role}: {len(clist)}  TTLs=[{','.join(ttls)}]")
+
+        lines.append(f"\n--- Home economy ---")
+        lines.append(f"energy: {data.get('energy', '?')}/{data.get('energyCap', '?')}")
+        st = data.get("storage", {})
+        if st.get("exists"):
+            lines.append(f"storage: YES energy={st.get('energy', 0)}")
+        elif st.get("building"):
+            lines.append("storage: UNDER CONSTRUCTION")
+        else:
+            lines.append("storage: NONE")
+        lines.append(f"ctrl-container: {data.get('ctrlContainer', 'none')}")
+
+        ramp = data.get("ramparts", {})
+        lines.append(f"ramparts: {ramp.get('built', 0)} built, {ramp.get('sites', 0)} sites, lowest={ramp.get('lowestHits', '-')}")
+
+        towers = data.get("towers", [])
+        lines.append(f"towers: {', '.join('e=' + str(t.get('energy', 0)) for t in towers) or 'none'}")
+
+        sp = data.get("spawn", {})
+        if sp:
+            lines.append(f"\n--- Spawn ---")
+            lines.append(f"{sp.get('name', '?')}: {sp.get('busyPct', 0)}% busy over {sp.get('windowTicks', 0)} ticks (since t={sp.get('windowStart', '?')})  {'SPAWNING ' + sp.get('spawning', '') if sp.get('spawning') else 'IDLE'}")
+
+        lines.append(f"\n--- Remote ---")
+        for src in data.get("remoteSources", []):
+            ce = src.get("containerEnergy")
+            lines.append(f"  source {src['id']}: {'container e=' + str(ce) if ce is not None else 'no container'}")
+        lines.append(f"cumulative energy delivered home: {data.get('remoteDelivered', 0)}")
+
+        text.insert("1.0", "\n".join(lines))
+        text.configure(state="disabled")
+
+        btn_frame = ttk.Frame(win)
+        btn_frame.pack(fill="x", pady=4, padx=4)
+        ttk.Button(btn_frame, text="Copy to clipboard", command=lambda: (
+            self.root.clipboard_clear(),
+            self.root.clipboard_append(text.get("1.0", "end")),
+            self._log("Telemetry copied to clipboard.")
+        )).pack(side="left")
+        ttk.Button(btn_frame, text="Close", command=win.destroy).pack(side="right")
 
     # --- Room contents rendering ---------------------------------------------
     # A basic label/value readout of whatever this surface already knows

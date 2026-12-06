@@ -188,6 +188,191 @@ global.epochStatus = function () {
     return `${sp.room.name}: ${sp.room.memory.epoch} (base: ${sp.room.memory.epochBase}) | policy=${JSON.stringify(p)}`;
 };
 
+global.telemetry = function () {
+    const L = [];
+    const sp = Object.values(Game.spawns)[0];
+    const home = sp ? sp.room : null;
+    const homeCtrl = home ? home.controller : null;
+
+    L.push('=== TELEMETRY SNAPSHOT ===');
+    L.push(`Game.time: ${Game.time}`);
+    L.push(`Code rev: ${Memory._codeRev || 'unknown'}`);
+
+    L.push('\n--- W22S24 Controller ---');
+    if (homeCtrl) {
+        L.push(`RCL: ${homeCtrl.level}  progress: ${homeCtrl.progress}/${homeCtrl.progressTotal} (${(homeCtrl.progress / homeCtrl.progressTotal * 100).toFixed(1)}%)`);
+        L.push(`ticksToDowngrade: ${homeCtrl.ticksToDowngrade}`);
+    } else {
+        L.push('(no home controller)');
+    }
+
+    L.push('\n--- W22S25 Controller ---');
+    const r25 = Game.rooms['W22S25'];
+    if (r25 && r25.controller) {
+        const c25 = r25.controller;
+        L.push(`owner: ${c25.owner ? c25.owner.username : 'none'}  RCL: ${c25.level}  ticksToDowngrade: ${c25.ticksToDowngrade}`);
+    } else {
+        L.push('(no visibility)');
+    }
+
+    L.push('\n--- Epoch & Ops ---');
+    L.push(global.epochStatus());
+    L.push(global.opsStatus());
+    L.push(`Memory.maintainRoom: ${Memory.maintainRoom || 'OFF'}`);
+    L.push(`Memory.remoteRoom: ${Memory.remoteRoom || 'OFF'}  miners: ${Memory.remoteMiners || '-'}  haulers: ${Memory.remoteHaulers || '-'}`);
+
+    L.push('\n--- Creeps by role ---');
+    const byRole = {};
+    for (const c of Object.values(Game.creeps)) {
+        const r = c.memory.role || 'unknown';
+        if (!byRole[r]) byRole[r] = [];
+        byRole[r].push(c.ticksToLive || '?');
+    }
+    for (const [role, ttls] of Object.entries(byRole).sort()) {
+        ttls.sort((a, b) => (a === '?' ? 1 : b === '?' ? -1 : a - b));
+        L.push(`  ${role}: ${ttls.length}  TTLs=[${ttls.join(',')}]`);
+    }
+
+    L.push('\n--- Home economy ---');
+    if (home) {
+        L.push(`energy: ${home.energyAvailable}/${home.energyCapacityAvailable}`);
+
+        const storage = home.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_STORAGE })[0];
+        const storageSite = home.find(FIND_MY_CONSTRUCTION_SITES, { filter: s => s.structureType === STRUCTURE_STORAGE })[0];
+        L.push(`storage: ${storage ? 'YES energy=' + storage.store[RESOURCE_ENERGY] : storageSite ? 'UNDER CONSTRUCTION' : 'NONE'}`);
+
+        const ctrlBox = homeCtrl ? homeCtrl.pos.findInRange(FIND_STRUCTURES, 3, {
+            filter: s => s.structureType === STRUCTURE_CONTAINER
+        })[0] : null;
+        L.push(`ctrl-container: ${ctrlBox ? 'energy=' + ctrlBox.store[RESOURCE_ENERGY] : 'none'}`);
+
+        const ramparts = home.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_RAMPART });
+        const rampSites = home.find(FIND_MY_CONSTRUCTION_SITES, { filter: s => s.structureType === STRUCTURE_RAMPART });
+        const lowestHits = ramparts.length > 0 ? Math.min(...ramparts.map(r => r.hits)) : '-';
+        L.push(`ramparts: ${ramparts.length} built, ${rampSites.length} sites, lowest=${lowestHits}`);
+
+        const towers = home.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_TOWER });
+        L.push(`towers: ${towers.map(t => 'e=' + t.store[RESOURCE_ENERGY]).join(', ') || 'none'}`);
+    }
+
+    L.push('\n--- Spawn utilization ---');
+    if (sp) {
+        if (!Memory._spawnStats) Memory._spawnStats = { busy: 0, total: 0, windowStart: Game.time };
+        const st = Memory._spawnStats;
+        st.total++;
+        if (sp.spawning) st.busy++;
+        const window = st.total;
+        const pct = window > 0 ? (st.busy / window * 100).toFixed(1) : '0.0';
+        L.push(`${sp.name}: ${pct}% busy over ${window} ticks (since t=${st.windowStart})  ${sp.spawning ? 'SPAWNING ' + sp.spawning.name : 'IDLE'}`);
+    }
+
+    L.push('\n--- Remote (W22S25) ---');
+    if (r25) {
+        const rSources = r25.find(FIND_SOURCES);
+        for (const src of rSources) {
+            const cont = src.pos.findInRange(FIND_STRUCTURES, 1, { filter: s => s.structureType === STRUCTURE_CONTAINER })[0];
+            L.push(`  source ${src.id}: ${cont ? 'container e=' + cont.store[RESOURCE_ENERGY] : 'no container'}`);
+        }
+    } else {
+        L.push('(no visibility)');
+    }
+    const delivered = Memory._remoteDelivered || 0;
+    L.push(`cumulative energy delivered home: ${delivered}`);
+
+    return L.join('\n');
+};
+
+function collectTelemetryData() {
+    const sp = Object.values(Game.spawns)[0];
+    const home = sp ? sp.room : null;
+    const homeCtrl = home ? home.controller : null;
+    const r25 = Game.rooms['W22S25'];
+    const data = { tick: Game.time, codeRev: Memory._codeRev || null };
+
+    if (homeCtrl) {
+        data.home = {
+            rcl: homeCtrl.level, progress: homeCtrl.progress,
+            progressTotal: homeCtrl.progressTotal,
+            ticksToDowngrade: homeCtrl.ticksToDowngrade
+        };
+    }
+    if (r25 && r25.controller) {
+        data.w22s25 = {
+            owner: r25.controller.owner ? r25.controller.owner.username : null,
+            rcl: r25.controller.level,
+            ticksToDowngrade: r25.controller.ticksToDowngrade
+        };
+    }
+    if (home) {
+        data.epoch = home.memory.epoch || null;
+        data.epochBase = home.memory.epochBase || null;
+        const policy = sysEpoch.getPolicy(home);
+        data.policy = policy;
+        data.energy = home.energyAvailable;
+        data.energyCap = home.energyCapacityAvailable;
+
+        const storage = home.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_STORAGE })[0];
+        const storageSite = home.find(FIND_MY_CONSTRUCTION_SITES, { filter: s => s.structureType === STRUCTURE_STORAGE })[0];
+        data.storage = storage ? { exists: true, energy: storage.store[RESOURCE_ENERGY] }
+            : storageSite ? { exists: false, building: true } : { exists: false, building: false };
+
+        const ctrlBox = homeCtrl ? homeCtrl.pos.findInRange(FIND_STRUCTURES, 3, {
+            filter: s => s.structureType === STRUCTURE_CONTAINER
+        })[0] : null;
+        data.ctrlContainer = ctrlBox ? ctrlBox.store[RESOURCE_ENERGY] : null;
+
+        const ramparts = home.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_RAMPART });
+        const rampSites = home.find(FIND_MY_CONSTRUCTION_SITES, { filter: s => s.structureType === STRUCTURE_RAMPART });
+        data.ramparts = {
+            built: ramparts.length, sites: rampSites.length,
+            lowestHits: ramparts.length > 0 ? Math.min(...ramparts.map(r => r.hits)) : null
+        };
+
+        const towers = home.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_TOWER });
+        data.towers = towers.map(t => ({ energy: t.store[RESOURCE_ENERGY] }));
+    }
+
+    data.ops = {
+        maintainRoom: Memory.maintainRoom || null,
+        remoteRoom: Memory.remoteRoom || null,
+        remoteMiners: Memory.remoteMiners || null,
+        remoteHaulers: Memory.remoteHaulers || null,
+        raidTarget: Memory.raidTarget || null,
+        claimerTarget: Memory.claimerTarget || null
+    };
+
+    const creepsByRole = {};
+    for (const c of Object.values(Game.creeps)) {
+        const role = c.memory.role || 'unknown';
+        if (!creepsByRole[role]) creepsByRole[role] = [];
+        creepsByRole[role].push({ name: c.name, ttl: c.ticksToLive || null, room: c.room ? c.room.name : null });
+    }
+    data.creeps = creepsByRole;
+
+    if (sp) {
+        if (!Memory._spawnStats) Memory._spawnStats = { busy: 0, total: 0, windowStart: Game.time };
+        const st = Memory._spawnStats;
+        st.total++;
+        if (sp.spawning) st.busy++;
+        data.spawn = {
+            name: sp.name, spawning: sp.spawning ? sp.spawning.name : null,
+            busyPct: st.total > 0 ? Math.round(st.busy / st.total * 1000) / 10 : 0,
+            windowTicks: st.total, windowStart: st.windowStart
+        };
+    }
+
+    if (r25) {
+        const remoteSources = r25.find(FIND_SOURCES);
+        data.remoteSources = remoteSources.map(src => {
+            const cont = src.pos.findInRange(FIND_STRUCTURES, 1, { filter: s => s.structureType === STRUCTURE_CONTAINER })[0];
+            return { id: src.id, containerEnergy: cont ? cont.store[RESOURCE_ENERGY] : null };
+        });
+    }
+    data.remoteDelivered = Memory._remoteDelivered || 0;
+
+    return data;
+}
+
 module.exports.loop = function () {
     sysMemory.run();
 
@@ -273,6 +458,11 @@ module.exports.loop = function () {
                 memory: { role: 'rmaintain', targetRoom: Memory.maintainRoom, working: false }
             });
         }
+    }
+
+    if (Memory._telemetryRequest) {
+        Memory.telemetry = collectTelemetryData();
+        delete Memory._telemetryRequest;
     }
 
     try { teamNet.tnSegments(TN_HOOKS); } catch (e) { console.log('[team net] ' + e); }
