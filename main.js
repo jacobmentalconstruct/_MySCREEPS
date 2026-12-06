@@ -101,6 +101,7 @@ global.help = function () {
         'pStatus()          Player body, task state, last outcome',
         'pSurvey()          Snapshot the room: sources, structures, creeps, exits',
         'pSurveyData()      Full JSON of the last survey',
+        'pScan()            Telemetry scan of the room the player is in',
         'pTraceStart()      Begin a bounded observation session',
         'pTrace()           Retrieve the current trace as JSON',
         'pTraceStop()       Stop observing (record is preserved)',

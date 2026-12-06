@@ -285,6 +285,7 @@ function reconcileOrder(mem) {
         case 'trace_start': result = doTraceStart(order.capacity); break;
         case 'trace_stop': result = doTraceStop(); break;
         case 'survey': result = doSurvey(); break;
+        case 'scan': result = doScan(); break;
         case 'spawn': result = doSpawn(order.playerType); break;
         case 'suicide': result = doSuicide(); break;
         default: result = { accepted: false, reason: 'unknown-type', message: `Unknown order type: ${order.type}` };
@@ -463,6 +464,79 @@ function doSurvey() {
             `${Object.keys(snapshot.exits).length} exit(s)`
     };
 }
+
+function doScan() {
+    const mem = store();
+    const creep = Game.creeps[mem.creep];
+    if (!creep) {
+        return { accepted: false, reason: 'no-body', message: 'No player body.' };
+    }
+
+    const room = creep.room;
+    const ctrl = room.controller;
+    const L = [];
+    L.push(`=== SCAN: ${room.name} @ tick ${Game.time} ===`);
+    L.push(`Player at (${creep.pos.x},${creep.pos.y})  TTL: ${creep.ticksToLive}`);
+
+    if (ctrl) {
+        const owner = ctrl.owner ? ctrl.owner.username : null;
+        const reserver = ctrl.reservation ? ctrl.reservation.username : null;
+        L.push(`\n--- Controller ---`);
+        L.push(`Owner: ${owner || 'none'}  RCL: ${ctrl.level}  My: ${ctrl.my || false}`);
+        if (ctrl.reservation) L.push(`Reserved by: ${reserver}  ticks: ${ctrl.reservation.ticksToEnd}`);
+        L.push(`ticksToDowngrade: ${ctrl.ticksToDowngrade || 'n/a'}`);
+        L.push(`progress: ${ctrl.progress}/${ctrl.progressTotal}`);
+        if (ctrl.safeMode) L.push(`SAFE MODE: ${ctrl.safeMode} ticks remaining`);
+    } else {
+        L.push('Controller: none');
+    }
+
+    const sources = room.find(FIND_SOURCES);
+    L.push(`\n--- Sources (${sources.length}) ---`);
+    for (const s of sources) {
+        L.push(`  (${s.pos.x},${s.pos.y}) energy: ${s.energy}/${s.energyCapacity}`);
+    }
+
+    const hostiles = room.find(FIND_HOSTILE_CREEPS);
+    L.push(`\n--- Hostile creeps (${hostiles.length}) ---`);
+    for (const h of hostiles) {
+        const parts = h.body.map(p => p.type);
+        const unique = [...new Set(parts)];
+        L.push(`  ${h.owner.username}: ${h.name} at (${h.pos.x},${h.pos.y}) [${unique.join(',')}] TTL:${h.ticksToLive}`);
+    }
+
+    const structs = room.find(FIND_STRUCTURES);
+    const byType = {};
+    for (const s of structs) {
+        byType[s.structureType] = (byType[s.structureType] || 0) + 1;
+    }
+    L.push(`\n--- Structures ---`);
+    for (const [type, count] of Object.entries(byType)) {
+        L.push(`  ${type}: ${count}`);
+    }
+
+    const towers = structs.filter(s => s.structureType === STRUCTURE_TOWER);
+    if (towers.length > 0) {
+        L.push(`\n--- Towers ---`);
+        for (const t of towers) {
+            L.push(`  (${t.pos.x},${t.pos.y}) energy: ${t.store ? t.store[RESOURCE_ENERGY] : '?'} owner: ${t.owner ? t.owner.username : '?'}`);
+        }
+    }
+
+    const myCreeps = room.find(FIND_CREEPS).filter(c => c.my);
+    L.push(`\n--- My creeps in room (${myCreeps.length}) ---`);
+    for (const c of myCreeps) {
+        L.push(`  ${c.memory.role || '?'}: ${c.name} at (${c.pos.x},${c.pos.y}) TTL:${c.ticksToLive}`);
+    }
+
+    const msg = L.join('\n');
+    mem.lastScan = { room: room.name, tick: Game.time, text: msg };
+    return { accepted: true, message: msg };
+}
+
+global.pScan = function () {
+    return doScan().message;
+};
 
 global.pGoto = function (x, y, ignoreCreeps, room) {
     return doGoto(x, y, ignoreCreeps, room).message;
