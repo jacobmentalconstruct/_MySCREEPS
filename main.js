@@ -385,6 +385,21 @@ module.exports.loop = function () {
     const primarySpawn = Object.values(Game.spawns)[0];
     if (primarySpawn) {
         sysEpoch.run(primarySpawn.room);
+
+        // Claimers get spawn priority over the colony queue while a target is set.
+        if (Memory.claimerTarget && !primarySpawn.spawning) {
+            const cQuota = Memory.claimerQuota || 1;
+            const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
+            const active = claimers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+            if (active.length < cQuota) {
+                const cap = primarySpawn.room.energyCapacityAvailable;
+                const body = cap >= 1300 ? [CLAIM, CLAIM, MOVE, MOVE] : [CLAIM, MOVE, MOVE];
+                primarySpawn.spawnCreep(body, 'claimer_' + Game.time, {
+                    memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
+                });
+            }
+        }
+
         sysSpawner.run(primarySpawn);
         sysTower.run(primarySpawn.room);
         sysIntel.run(primarySpawn.room);
@@ -416,20 +431,6 @@ module.exports.loop = function () {
         if (active.length < quota) {
             primarySpawn.spawnCreep([ATTACK, MOVE, MOVE], 'raider_' + Game.time, {
                 memory: { role: 'raider', targetRoom: Memory.raidTarget }
-            });
-        }
-    }
-
-    // Auto-respawn claimers while Memory.claimerTarget is set.
-    if (Memory.claimerTarget && primarySpawn && !primarySpawn.spawning) {
-        const cQuota = Memory.claimerQuota || 1;
-        const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
-        const active = claimers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
-        if (active.length < cQuota) {
-            const cap = primarySpawn.room.energyCapacityAvailable;
-            const body = cap >= 1300 ? [CLAIM, CLAIM, MOVE, MOVE] : [CLAIM, MOVE, MOVE];
-            primarySpawn.spawnCreep(body, 'claimer_' + Game.time, {
-                memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
             });
         }
     }
