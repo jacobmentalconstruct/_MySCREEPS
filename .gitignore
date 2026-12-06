@@ -7,3 +7,4 @@ tools/protege_session_stdout.log
 tools/protege_knowledge*.json
 tools/protege_knowledge_test_stdout.log
 tools/room_atlas_seen.json
+tools/player_gui_window_state.json

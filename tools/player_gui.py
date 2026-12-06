@@ -11,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import queue
 import sys
 import threading
@@ -23,6 +24,26 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import player_cli
 from screeps_api import ScreepsAuthError, ScreepsRateLimitError
+
+# Local-only window state (size/position), never committed -- same pattern
+# as tools/room_discovery.py's seen-rooms file: best-effort, never raises.
+WINDOW_STATE_PATH = Path(__file__).parent / "player_gui_window_state.json"
+
+
+def _load_window_geometry() -> str | None:
+    try:
+        data = json.loads(WINDOW_STATE_PATH.read_text(encoding="utf-8"))
+        geometry = data.get("geometry")
+        return geometry if isinstance(geometry, str) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _save_window_geometry(geometry: str) -> None:
+    try:
+        WINDOW_STATE_PATH.write_text(json.dumps({"geometry": geometry}), encoding="utf-8")
+    except OSError:
+        pass
 
 TILE_PX = 10
 GRID = 50
@@ -140,6 +161,19 @@ class PlayerGUI:
         self._load_room()
         self._on_refresh()
         self.root.after(200, self._poll_work_queue)
+
+        # Restore the window's last size/position, if any was saved. Applied
+        # last, after every widget has already claimed its natural size --
+        # otherwise the geometry manager's own sizing would win and this
+        # would have no visible effect.
+        saved_geometry = _load_window_geometry()
+        if saved_geometry:
+            root.geometry(saved_geometry)
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _on_close(self) -> None:
+        _save_window_geometry(self.root.geometry())
+        self.root.destroy()
 
     # --- Theme ---------------------------------------------------------------
     # ttk widgets ignore plain tk color options (no bg=/fg= on a ttk.Button),

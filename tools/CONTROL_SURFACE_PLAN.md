@@ -146,10 +146,20 @@ data fetched, no new orders issued.
 > reach. Verified: the script starts and runs without exception under the
 > new theme (`tk.Text` does not actually support `-disabledforeground`,
 > caught live and removed — a real option that doesn't exist on that
-> widget, not a typo). Not yet verified: visual comparison against the
-> live Screeps client and an interactive resize check (G1/G2's own
-> verification column) — both need the operator's own eyes on the running
-> window, which is the next provisional step.
+> widget, not a typo). Visual comparison against the live Screeps client
+> and the interactive resize check (G1/G2's own verification column) were
+> both confirmed live by the operator: panels scale correctly.
+>
+> **Found through that live use, fixed in the same tranche:** the
+> window's size and position did not persist across restarts. Added
+> `tools/player_gui_window_state.json` (gitignored, same pattern as
+> `tools/room_atlas_seen.json`) holding the last `root.geometry()`
+> string, saved on `WM_DELETE_WINDOW` and restored once every widget has
+> already claimed its natural size (geometry set any earlier would just
+> be overridden by the layout manager's own sizing). Not in P1's original
+> stop conditions (G1/G2 are about resizing *while open*, not persistence
+> across runs) — recorded here as an in-scope addendum found during P1's
+> own verification, not a new tranche.
 
 **Tranche P2 — Room-to-room navigation.** Add four arrow controls around
 the room canvas. Each reads the loaded room's exits (GET-only map data) to
