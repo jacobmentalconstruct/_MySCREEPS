@@ -10,6 +10,8 @@ tools/protege_knowledge*.json
 tools/protege_knowledge_test_stdout.log
 tools/room_atlas_seen.json
 tools/player_gui_window_state.json
+tools/player_gui_settings.json
+tools/player_gui_data_cache.json
 
 # filedump output
 _ScreepsBRAIN_project_filedump.md

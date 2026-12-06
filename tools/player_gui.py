@@ -30,6 +30,10 @@ from screeps_api import ScreepsAuthError, ScreepsRateLimitError
 # Local-only window state (size/position), never committed -- same pattern
 # as tools/room_discovery.py's seen-rooms file: best-effort, never raises.
 WINDOW_STATE_PATH = Path(__file__).parent / "player_gui_window_state.json"
+# Local-only persistent settings (home room, watch rooms) -- never committed.
+SETTINGS_PATH = Path(__file__).parent / "player_gui_settings.json"
+# Local-only data cache (last survey, etc.) so data survives a GUI restart.
+DATA_CACHE_PATH = Path(__file__).parent / "player_gui_data_cache.json"
 
 
 def _load_window_geometry() -> str | None:
@@ -44,6 +48,34 @@ def _load_window_geometry() -> str | None:
 def _save_window_geometry(geometry: str) -> None:
     try:
         WINDOW_STATE_PATH.write_text(json.dumps({"geometry": geometry}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _load_gui_settings() -> dict:
+    try:
+        return json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_gui_settings(data: dict) -> None:
+    try:
+        SETTINGS_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _load_data_cache() -> dict:
+    try:
+        return json.loads(DATA_CACHE_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_data_cache(data: dict) -> None:
+    try:
+        DATA_CACHE_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except OSError:
         pass
 
@@ -254,6 +286,17 @@ class PlayerGUI:
         self.last_survey: dict = {}
         self.scout_rooms: list[str] = []  # ordered selection for the scout mission
 
+        # Persistent GUI settings -- home room and user-labelled watch targets.
+        _settings = _load_gui_settings()
+        self.home_room: str = _settings.get("homeRoom", HOME_ROOM)
+        self.watch_rooms: list[dict] = _settings.get("watchRooms", [])
+
+        # Restore cached survey from last session so Room Contents shows
+        # something immediately before the first Refresh completes.
+        _cache = _load_data_cache()
+        if _cache.get("lastSurvey"):
+            self.last_survey = _cache["lastSurvey"]
+
         root.title(f"Player Surface — {room}")
         self._apply_theme(root)
 
@@ -373,17 +416,14 @@ class PlayerGUI:
         colony_ops.grid(row=2, column=1, sticky="ew", pady=2, padx=2)
         ttk.Button(colony_ops, text="Dashboard", command=self._open_dashboard).pack(fill="x", pady=(4, 2), padx=4)
         # Jump-to: loads the room view without issuing a movement order.
-        # "Home" is the fixed reference room; "Player"/"Protégé" look up
-        # the last trace-sample position from Memory via player_cli.status.
-        jump_frame = ttk.Frame(colony_ops)
-        jump_frame.pack(fill="x", pady=(1, 4), padx=4)
-        ttk.Label(jump_frame, text="Jump to:").pack(side="left")
-        ttk.Button(jump_frame, text="Home",    command=self._on_jump_home).pack(
-            side="left", fill="x", expand=True, padx=(4, 0))
-        ttk.Button(jump_frame, text="Player",  command=lambda: self._on_jump_to("player")).pack(
-            side="left", fill="x", expand=True, padx=(4, 0))
-        ttk.Button(jump_frame, text="Protégé", command=lambda: self._on_jump_to("protege")).pack(
-            side="left", fill="x", expand=True, padx=(4, 0))
+        # Row 1 (self.jump_frame) = Home / Player / Protégé (always present).
+        # Row 2 (self.watch_btn_frame) = user-labelled watch targets from settings.
+        # Both are rebuilt by _rebuild_jump_buttons() whenever settings change.
+        self.jump_frame = ttk.Frame(colony_ops)
+        self.jump_frame.pack(fill="x", pady=(1, 0), padx=4)
+        self.watch_btn_frame = ttk.Frame(colony_ops)
+        self.watch_btn_frame.pack(fill="x", pady=(0, 4), padx=4)
+        self._rebuild_jump_buttons()
 
         # Scout mission: Shift+click mini-map cells to build ordered room list,
         # then hit "Scout selected" to send the mission order.
@@ -550,17 +590,145 @@ class PlayerGUI:
         win = tk.Toplevel(self.root)
         win.title("Settings")
         win.configure(background=UI_BG)
+        win.geometry("740x520")
 
-        outer = ttk.Frame(win, padding=8)
-        outer.pack(fill="both", expand=True)
+        pane = ttk.Frame(win, padding=8)
+        pane.pack(fill="both", expand=True)
+        pane.columnconfigure(1, weight=1)
+        pane.rowconfigure(0, weight=1)
 
+        # Left nav sidebar
+        nav = ttk.Frame(pane, width=110)
+        nav.grid(row=0, column=0, sticky="ns", padx=(0, 8))
+        nav.pack_propagate(False)
+
+        # Right content area
+        content = ttk.Frame(pane)
+        content.grid(row=0, column=1, sticky="nsew")
+        content.columnconfigure(0, weight=1)
+        content.rowconfigure(0, weight=1)
+
+        panels: dict[str, ttk.Frame] = {}
+
+        general_panel = ttk.Frame(content)
+        panels["General"] = general_panel
+        self._build_general_panel(general_panel)
+
+        audio_panel = ttk.Frame(content)
+        panels["Audio"] = audio_panel
+        self._build_audio_panel(audio_panel)
+
+        def show(name: str) -> None:
+            for p in panels.values():
+                p.grid_remove()
+            panels[name].grid(row=0, column=0, sticky="nsew")
+
+        for tab_name in ("General", "Audio"):
+            ttk.Button(nav, text=tab_name,
+                       command=lambda n=tab_name: show(n)).pack(fill="x", pady=2, padx=2)
+
+        show("General")
+
+    def _build_general_panel(self, frame: ttk.Frame) -> None:
+        # Home Room section
+        home_sec = ttk.LabelFrame(frame, text="Home Room")
+        home_sec.pack(fill="x", pady=(0, 8), padx=4)
+
+        home_row = ttk.Frame(home_sec)
+        home_row.pack(fill="x", padx=4, pady=6)
+        ttk.Label(home_row, text="Room:").pack(side="left")
+        home_var = tk.StringVar(value=self.home_room)
+        ttk.Entry(home_row, textvariable=home_var, width=10).pack(side="left", padx=4)
+
+        def apply_home() -> None:
+            new_room = home_var.get().strip().upper()
+            if not new_room:
+                return
+            self.home_room = new_room
+            _save_gui_settings({"homeRoom": self.home_room, "watchRooms": self.watch_rooms})
+            self._log(f"Home room set to {self.home_room}")
+
+        ttk.Button(home_row, text="Set as Home", command=apply_home).pack(side="left")
+        ttk.Label(home_sec, text="Used by the Home jump button and as the default startup room.",
+                  foreground=UI_BORDER).pack(anchor="w", padx=4, pady=(0, 4))
+
+        # Watch Rooms section
+        watch_sec = ttk.LabelFrame(frame, text="Watch Rooms  (shown as Jump-to targets)")
+        watch_sec.pack(fill="both", expand=True, pady=(0, 4), padx=4)
+        watch_sec.columnconfigure(0, weight=1)
+        watch_sec.rowconfigure(0, weight=1)
+
+        list_frame = ttk.Frame(watch_sec)
+        list_frame.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
+        list_frame.columnconfigure(0, weight=1)
+        list_frame.rowconfigure(0, weight=1)
+
+        listbox = tk.Listbox(list_frame, height=6, background=UI_PANEL_BG, foreground=UI_TEXT,
+                             selectbackground=UI_BORDER, relief="flat",
+                             highlightthickness=1, highlightbackground=UI_BORDER)
+        scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=listbox.yview)
+        listbox.configure(yscrollcommand=scrollbar.set)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        listbox.grid(row=0, column=0, sticky="nsew")
+
+        def refresh_list() -> None:
+            listbox.delete(0, "end")
+            for entry in self.watch_rooms:
+                listbox.insert("end", f"{entry['label']}  ({entry['room']})")
+
+        refresh_list()
+
+        # Add row
+        add_row = ttk.Frame(watch_sec)
+        add_row.grid(row=1, column=0, sticky="ew", padx=4, pady=(0, 2))
+        ttk.Label(add_row, text="Room:").pack(side="left")
+        add_room_var = tk.StringVar()
+        ttk.Entry(add_row, textvariable=add_room_var, width=9).pack(side="left", padx=(2, 6))
+        ttk.Label(add_row, text="Label:").pack(side="left")
+        add_label_var = tk.StringVar()
+        ttk.Entry(add_row, textvariable=add_label_var, width=16).pack(side="left", padx=(2, 6))
+
+        def add_watch() -> None:
+            room = add_room_var.get().strip().upper()
+            label = add_label_var.get().strip()
+            if not room or not label:
+                return
+            if any(e["room"] == room for e in self.watch_rooms):
+                self._log(f"Watch rooms: {room} is already in the list.")
+                return
+            self.watch_rooms.append({"room": room, "label": label})
+            _save_gui_settings({"homeRoom": self.home_room, "watchRooms": self.watch_rooms})
+            self._rebuild_jump_buttons()
+            refresh_list()
+            add_room_var.set("")
+            add_label_var.set("")
+            self._log(f"Watch rooms: added {room} ({label})")
+
+        ttk.Button(add_row, text="Add", command=add_watch).pack(side="left")
+
+        # Remove row
+        def remove_selected() -> None:
+            sel = listbox.curselection()
+            if not sel:
+                return
+            idx = sel[0]
+            removed = self.watch_rooms.pop(idx)
+            _save_gui_settings({"homeRoom": self.home_room, "watchRooms": self.watch_rooms})
+            self._rebuild_jump_buttons()
+            refresh_list()
+            self._log(f"Watch rooms: removed {removed['room']} ({removed['label']})")
+
+        ttk.Button(watch_sec, text="Remove selected",
+                   command=remove_selected).grid(row=2, column=0, sticky="e", padx=4, pady=(0, 4))
+
+    def _build_audio_panel(self, frame: ttk.Frame) -> None:
         master_vol = tk.DoubleVar(value=0.05)
         filter_cutoff = tk.IntVar(value=1100)
         gain_vars = {k: tk.DoubleVar(value=v["gain"]) for k, v in DEFAULT_SOUNDS.items()}
         jitter_vars = {k: tk.DoubleVar(value=v["pitchJitter"]) for k, v in DEFAULT_SOUNDS.items()}
 
-        audio_frame = ttk.LabelFrame(outer, text="Audio Bank")
-        audio_frame.pack(fill="both", expand=True)
+        audio_frame = ttk.LabelFrame(frame, text="Audio Bank")
+        audio_frame.pack(fill="both", expand=True, padx=4, pady=4)
 
         master_row = ttk.Frame(audio_frame)
         master_row.pack(fill="x", padx=4, pady=4)
@@ -589,10 +757,10 @@ class PlayerGUI:
                       orient="horizontal").pack(side="left", fill="x", expand=True, padx=6)
             ttk.Label(card, text=f"Wave: {patch['wave']}").pack(anchor="w", padx=4, pady=(0, 4))
 
-        export_box = tk.Text(outer, height=12, wrap="none", background=UI_PANEL_BG,
+        export_box = tk.Text(frame, height=10, wrap="none", background=UI_PANEL_BG,
                               foreground=UI_TEXT, insertbackground=UI_TEXT, relief="flat",
                               highlightthickness=1, highlightbackground=UI_BORDER)
-        export_box.pack(fill="both", expand=True, pady=(6, 4))
+        export_box.pack(fill="both", expand=True, padx=4, pady=(4, 2))
 
         def do_export() -> None:
             sounds = {k: {"gain": gain_vars[k].get(), "pitchJitter": jitter_vars[k].get(),
@@ -609,8 +777,8 @@ class PlayerGUI:
                 jitter_vars[k].set(v["pitchJitter"])
             export_box.delete("1.0", "end")
 
-        btn_row = ttk.Frame(outer)
-        btn_row.pack(fill="x")
+        btn_row = ttk.Frame(frame)
+        btn_row.pack(fill="x", padx=4, pady=(0, 4))
         ttk.Button(btn_row, text="Export audio.bank.js", command=do_export).pack(side="left", padx=2)
         ttk.Button(btn_row, text="Reset defaults", command=do_reset).pack(side="left", padx=2)
 
@@ -737,8 +905,33 @@ class PlayerGUI:
         self.room_var.set(neighbor)
         self._load_room()
 
+    def _rebuild_jump_buttons(self) -> None:
+        for w in self.jump_frame.winfo_children():
+            w.destroy()
+        ttk.Label(self.jump_frame, text="Jump to:").pack(side="left")
+        ttk.Button(self.jump_frame, text="Home",
+                   command=self._on_jump_home).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ttk.Button(self.jump_frame, text="Player",
+                   command=lambda: self._on_jump_to("player")).pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ttk.Button(self.jump_frame, text="Protégé",
+                   command=lambda: self._on_jump_to("protege")).pack(side="left", fill="x", expand=True, padx=(4, 0))
+
+        for w in self.watch_btn_frame.winfo_children():
+            w.destroy()
+        for entry in self.watch_rooms:
+            room = entry["room"]
+            lbl = entry["label"]
+            ttk.Button(self.watch_btn_frame, text=lbl,
+                       command=lambda r=room: self._on_jump_to_room(r)).pack(
+                side="left", fill="x", expand=True, padx=(0, 2))
+
+    def _on_jump_to_room(self, room: str) -> None:
+        self.room_var.set(room)
+        self._load_room()
+        self._log(f"Focused on watch target: {room}")
+
     def _on_jump_home(self) -> None:
-        self.room_var.set(HOME_ROOM)
+        self.room_var.set(self.home_room)
         self._load_room()
 
     def _on_jump_to(self, target: str) -> None:
@@ -1018,6 +1211,7 @@ class PlayerGUI:
             self.last_status = result
             if result.get("_survey"):
                 self.last_survey = result["_survey"]
+                _save_data_cache({"lastSurvey": self.last_survey})
             self._render_status()
             self._render_room_info()
             self._redraw_markers()
@@ -1315,7 +1509,8 @@ class PlayerGUI:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("room", nargs="?", default="W23S24")
+    _startup_settings = _load_gui_settings()
+    parser.add_argument("room", nargs="?", default=_startup_settings.get("homeRoom", HOME_ROOM))
     parser.add_argument("--shard", default="shard1")
     args = parser.parse_args()
 
