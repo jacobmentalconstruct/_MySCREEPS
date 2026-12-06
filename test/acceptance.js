@@ -2753,6 +2753,151 @@ section('Scout mission — order handling (role.player reconcileOrder)');
 }
 
 // ===========================================================================
+section('Multi-room colony — homeRoom scoping + settler mechanics');
+// ===========================================================================
+{
+    const config    = require('config');
+    const sysEpoch  = require('sys.epoch');
+    const sysSpawner = require('sys.spawner');
+    const settler   = require('role.settler');
+
+    // M1: settler is in INDEPENDENT_ROLES — must not count toward colony workforce
+    assert('M1: settler excluded from colony workforce (isColonyCreep is false)',
+        config.isColonyCreep({ memory: { role: 'settler' } }) === false);
+
+    const findStub = {
+        [FIND_MY_STRUCTURES]: [],
+        [FIND_HOSTILE_CREEPS]: [],
+        [FIND_SOURCES]: [{ id: 's1', pos: { x: 15, y: 15 } }, { id: 's2', pos: { x: 35, y: 35 } }]
+    };
+
+    // M2: homeRoom-scoped epoch — W22S25 creep does not inflate W23S24 count
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.allies = [];
+        // 3 miners in W22S25, 0 miners in W23S24 → W23S24 epoch should still see 0 miners
+        global.Game.creeps = {
+            m1: { memory: { role: 'miner', homeRoom: 'W22S25' }, ticksToLive: 1000, body: [] },
+            m2: { memory: { role: 'miner', homeRoom: 'W22S25' }, ticksToLive: 1000, body: [] },
+            m3: { memory: { role: 'miner', homeRoom: 'W22S25' }, ticksToLive: 1000, body: [] }
+        };
+        const homeRoom = shim.makeRoom({
+            name: 'W23S24', energyAvailable: 300, energyCapacityAvailable: 300,
+            find: findStub
+        });
+        const state = sysEpoch.run(homeRoom);
+        // With 0 colony creeps for W23S24, epoch should select wipe recovery
+        assert('M2: W22S25 miners do not count toward W23S24 epoch (wipe recovery selected)',
+            state.id === 'O0_WIPE_RECOVERY',
+            `got ${state.id}`);
+    }
+
+    // M3: homeRoom-scoped spawner — only counts home-room creeps for W23S24 spawn
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.allies = [];
+        // Three miners in W22S25, none in W23S24 — spawn must still try to spawn for home
+        global.Game.creeps = {
+            m1: { memory: { role: 'miner', homeRoom: 'W22S25' }, ticksToLive: 1000, body: [] },
+            m2: { memory: { role: 'miner', homeRoom: 'W22S25' }, ticksToLive: 1000, body: [] },
+            m3: { memory: { role: 'miner', homeRoom: 'W22S25' }, ticksToLive: 1000, body: [] }
+        };
+        let spawnAttempted = false;
+        const fakeSpawn = {
+            spawning: null,
+            room: shim.makeRoom({
+                name: 'W23S24', energyAvailable: 300, energyCapacityAvailable: 300,
+                find: findStub
+            }),
+            spawnCreep(body, name, opts) { spawnAttempted = true; return OK; }
+        };
+        sysSpawner.run(fakeSpawn);
+        assert('M3: W23S24 spawner ignores W22S25 miners and spawns for itself',
+            spawnAttempted);
+    }
+
+    // M4: homeRoom stamped at spawn time
+    {
+        shim.nextTick();
+        shim.resetGame();
+        global.Memory.allies = [];
+        global.Game.creeps = {};
+        let stampedMemory = null;
+        const fakeSpawn = {
+            spawning: null,
+            room: shim.makeRoom({
+                name: 'W23S24', energyAvailable: 300, energyCapacityAvailable: 300,
+                find: findStub
+            }),
+            spawnCreep(body, name, opts) { stampedMemory = opts.memory; return OK; }
+        };
+        sysSpawner.run(fakeSpawn);
+        assert('M4: homeRoom stamped as W23S24 on spawned creep',
+            stampedMemory && stampedMemory.homeRoom === 'W23S24',
+            `got ${JSON.stringify(stampedMemory)}`);
+    }
+
+    // M5: settler scoreCandidate rejects walls and borders
+    {
+        const mockTerrain = { get: (x, y) => (x === 10 && y === 10) ? TERRAIN_MASK_WALL : 0 };
+        const occupied = new Set();
+        const sources = [];
+        const ctrl = null;
+
+        assert('M5a: wall tile scores Infinity',
+            settler._scoreCandidate(10, 10, mockTerrain, occupied, sources, ctrl) === Infinity);
+        assert('M5b: border x=0 scores Infinity',
+            settler._scoreCandidate(0, 25, mockTerrain, occupied, sources, ctrl) === Infinity);
+        assert('M5c: border y=49 scores Infinity',
+            settler._scoreCandidate(25, 49, mockTerrain, occupied, sources, ctrl) === Infinity);
+    }
+
+    // M6: settler scoreCandidate gives finite score for open tile
+    {
+        const mockTerrain = { get: () => 0 };
+        const occupied = new Set();
+        const sources = [{ pos: { x: 20, y: 20 } }];
+        const ctrl = { pos: { x: 30, y: 30 } };
+        const s = settler._scoreCandidate(25, 25, mockTerrain, occupied, sources, ctrl);
+        assert('M6: open tile near sources scores finite value',
+            isFinite(s) && s > 0, `score=${s}`);
+    }
+
+    // M7: settler findBestSpawnTile returns a valid non-wall tile
+    {
+        shim.nextTick();
+        shim.resetGame();
+        const terrain = {
+            get: (x, y) => 0
+        };
+        const fakeRoom = {
+            getTerrain: () => terrain,
+            find: (type) => {
+                if (type === FIND_STRUCTURES || type === FIND_CONSTRUCTION_SITES) return [];
+                if (type === FIND_SOURCES) return [{ pos: { x: 15, y: 15 } }, { pos: { x: 35, y: 35 } }];
+                return [];
+            },
+            controller: { pos: { x: 25, y: 45 } }
+        };
+        const tile = settler._findBestSpawnTile(fakeRoom);
+        assert('M7: findBestSpawnTile returns x/y coordinates',
+            tile && typeof tile.x === 'number' && typeof tile.y === 'number',
+            `got ${JSON.stringify(tile)}`);
+        assert('M7: tile is within safe border (2-47)',
+            tile && tile.x >= 2 && tile.x <= 47 && tile.y >= 2 && tile.y <= 47,
+            `x=${tile && tile.x} y=${tile && tile.y}`);
+    }
+
+    // M8: player/protege are excluded from homeRoom-scoped counts
+    assert('M8: player excluded from colony workforce',
+        config.isColonyCreep({ memory: { role: 'player' } }) === false);
+    assert('M8: protege excluded from colony workforce',
+        config.isColonyCreep({ memory: { role: 'protege' } }) === false);
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);

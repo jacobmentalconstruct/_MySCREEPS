@@ -10,7 +10,7 @@
 // Remote ops roles (rminer, rhauler, rmaintain) and tactical ops (claimer,
 // raider) are excluded: a home-room wipe must trigger RECOVERY_OVERRIDE
 // even when these bodies are still alive in other rooms.
-const INDEPENDENT_ROLES = ['player', 'protege', 'claimer', 'raider', 'rminer', 'rhauler', 'rmaintain'];
+const INDEPENDENT_ROLES = ['player', 'protege', 'claimer', 'raider', 'rminer', 'rhauler', 'rmaintain', 'settler'];
 
 module.exports = {
     independentRoles: INDEPENDENT_ROLES,

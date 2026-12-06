@@ -16,6 +16,8 @@ const config     = require('config');
 
 const CODE_REV = 'd277d4e';
 
+const HOME_ROOM = 'W23S24';
+
 const TN_HOOKS = {
     oldNote: () => {
         const sp = Object.values(Game.spawns)[0];
@@ -56,7 +58,8 @@ const roles = {
     claimer:   require('role.claimer'),
     rmaintain: require('role.rmaintain'),
     rminer:    require('role.rminer'),
-    rhauler:   require('role.rhauler')
+    rhauler:   require('role.rhauler'),
+    settler:   require('role.settler')
 };
 
 const audioBank = require('audio.bank');
@@ -119,6 +122,9 @@ global.help = function () {
         'remote("W22S25")   Start remote mining (1 miner, 2 haulers)',
         'remote("W22S25",2,4) Custom miner/hauler counts',
         'remote()           Stop remote mining',
+        'settle("W22S25")   Bootstrap a new colony (auto-respawns settlers)',
+        'settle("W22S25",2) Same with custom settler quota',
+        'settle()           Stop settler ops',
         'opsStatus()        Show active ops status',
         '--- protege (independent second body, driven by tools/player_agent.py) ---',
         'Memory.protege     Its own order bridge, separate from Memory.player',
@@ -170,6 +176,17 @@ global.maintain = function (room) {
     return `Maintain ON → ${room}. Maintainer will auto-respawn to prevent downgrade.`;
 };
 
+global.settle = function (room, quota) {
+    if (!room) {
+        delete Memory.settlerRoom;
+        delete Memory.settlerQuota;
+        return 'Settler ops OFF — no new settlers will spawn.';
+    }
+    Memory.settlerRoom = room;
+    if (quota) Memory.settlerQuota = quota;
+    return `Settler ops ON → ${room} (quota: ${Memory.settlerQuota || 3}). Settlers will auto-respawn from home.`;
+};
+
 global.opsStatus = function () {
     const lines = ['=== Ops Status ==='];
     lines.push(Memory.raidTarget
@@ -184,6 +201,9 @@ global.opsStatus = function () {
     lines.push(Memory.remoteRoom
         ? `Remote: ON → ${Memory.remoteRoom} (miners: ${Memory.remoteMiners || 1}, haulers: ${Memory.remoteHaulers || 2})`
         : 'Remote: OFF');
+    lines.push(Memory.settlerRoom
+        ? `Settle: ON → ${Memory.settlerRoom} (quota: ${Memory.settlerQuota || 3})`
+        : 'Settle: OFF');
     return lines.join('\n');
 };
 
@@ -382,36 +402,38 @@ function collectTelemetryData() {
 module.exports.loop = function () {
     sysMemory.run();
 
-    const primarySpawn = Object.values(Game.spawns)[0];
-    if (primarySpawn) {
-        sysEpoch.run(primarySpawn.room);
+    const ownedSpawns = Object.values(Game.spawns);
+    const homeSpawn = ownedSpawns.find(s => s.room.name === HOME_ROOM) || ownedSpawns[0];
 
-        // Claimers get spawn priority over the colony queue while a target is set.
-        if (Memory.claimerTarget && !primarySpawn.spawning) {
-            const targetRoomObj = Game.rooms[Memory.claimerTarget];
-            if (targetRoomObj && targetRoomObj.controller && targetRoomObj.controller.my) {
-                console.log(`[main] ${Memory.claimerTarget} controller claimed — claimer ops halted automatically`);
-                delete Memory.claimerTarget;
-                delete Memory.claimerQuota;
-            } else {
-                const cQuota = Memory.claimerQuota || 1;
-                const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
-                const active = claimers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
-                if (active.length < cQuota) {
-                    const cap = primarySpawn.room.energyCapacityAvailable;
-                    const body = cap >= 1300 ? [CLAIM, CLAIM, MOVE, MOVE] : [CLAIM, MOVE, MOVE];
-                    primarySpawn.spawnCreep(body, 'claimer_' + Game.time, {
-                        memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
-                    });
-                }
+    // Per-room: epoch progression, spawning, tower defense, intel, HUD, roads.
+    for (const spawn of ownedSpawns) {
+        sysEpoch.run(spawn.room);
+        sysSpawner.run(spawn);
+        sysTower.run(spawn.room);
+        sysIntel.run(spawn.room);
+        sysHud.run(spawn.room);
+        sysRoads.run(spawn.room);
+    }
+
+    // Claimers get spawn priority from homeSpawn while a target is set.
+    if (homeSpawn && Memory.claimerTarget && !homeSpawn.spawning) {
+        const targetRoomObj = Game.rooms[Memory.claimerTarget];
+        if (targetRoomObj && targetRoomObj.controller && targetRoomObj.controller.my) {
+            console.log(`[main] ${Memory.claimerTarget} controller claimed — claimer ops halted automatically`);
+            delete Memory.claimerTarget;
+            delete Memory.claimerQuota;
+        } else {
+            const cQuota = Memory.claimerQuota || 1;
+            const claimers = Object.values(Game.creeps).filter(c => c.memory.role === 'claimer');
+            const active = claimers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
+            if (active.length < cQuota) {
+                const cap = homeSpawn.room.energyCapacityAvailable;
+                const body = cap >= 1300 ? [CLAIM, CLAIM, MOVE, MOVE] : [CLAIM, MOVE, MOVE];
+                homeSpawn.spawnCreep(body, 'claimer_' + Game.time, {
+                    memory: { role: 'claimer', targetRoom: Memory.claimerTarget }
+                });
             }
         }
-
-        sysSpawner.run(primarySpawn);
-        sysTower.run(primarySpawn.room);
-        sysIntel.run(primarySpawn.room);
-        sysHud.run(primarySpawn.room);
-        sysRoads.run(primarySpawn.room);
     }
 
     // Reconcile the player/protege tasks even on ticks where their body no
@@ -431,49 +453,73 @@ module.exports.loop = function () {
     }
 
     // Auto-respawn raiders while Memory.raidTarget is set.
-    if (Memory.raidTarget && primarySpawn && !primarySpawn.spawning) {
+    if (Memory.raidTarget && homeSpawn && !homeSpawn.spawning) {
         const quota = Memory.raidQuota || 2;
         const raiders = Object.values(Game.creeps).filter(c => c.memory.role === 'raider' && c.memory.targetRoom === Memory.raidTarget);
         const active = raiders.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
         if (active.length < quota) {
-            primarySpawn.spawnCreep([ATTACK, MOVE, MOVE], 'raider_' + Game.time, {
+            homeSpawn.spawnCreep([ATTACK, MOVE, MOVE], 'raider_' + Game.time, {
                 memory: { role: 'raider', targetRoom: Memory.raidTarget }
             });
         }
     }
 
     // Auto-respawn remote miners/haulers while Memory.remoteRoom is set.
-    if (Memory.remoteRoom && primarySpawn && !primarySpawn.spawning) {
+    if (Memory.remoteRoom && homeSpawn && !homeSpawn.spawning) {
         const rRoom = Memory.remoteRoom;
-        const homeRoom = primarySpawn.room.name;
         const mQuota = Memory.remoteMiners || 1;
         const hQuota = Memory.remoteHaulers || 2;
 
         const rminers = Object.values(Game.creeps).filter(c => c.memory.role === 'rminer' && c.memory.targetRoom === rRoom);
         const activeM = rminers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
         if (activeM.length < mQuota) {
-            primarySpawn.spawnCreep([WORK, WORK, WORK, WORK, WORK, MOVE, MOVE, MOVE], 'rminer_' + Game.time, {
-                memory: { role: 'rminer', targetRoom: rRoom, homeRoom: homeRoom }
+            homeSpawn.spawnCreep([WORK, WORK, WORK, WORK, WORK, MOVE, MOVE, MOVE], 'rminer_' + Game.time, {
+                memory: { role: 'rminer', targetRoom: rRoom, homeRoom: HOME_ROOM }
             });
         } else {
             const rhaulers = Object.values(Game.creeps).filter(c => c.memory.role === 'rhauler' && c.memory.targetRoom === rRoom);
             const activeH = rhaulers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
             if (activeH.length < hQuota) {
-                primarySpawn.spawnCreep([CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], 'rhauler_' + Game.time, {
-                    memory: { role: 'rhauler', targetRoom: rRoom, homeRoom: homeRoom, working: false }
+                homeSpawn.spawnCreep([CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE], 'rhauler_' + Game.time, {
+                    memory: { role: 'rhauler', targetRoom: rRoom, homeRoom: HOME_ROOM, working: false }
                 });
             }
         }
     }
 
     // Auto-respawn maintainer while Memory.maintainRoom is set.
-    if (Memory.maintainRoom && primarySpawn && !primarySpawn.spawning) {
+    if (Memory.maintainRoom && homeSpawn && !homeSpawn.spawning) {
         const maintainers = Object.values(Game.creeps).filter(c => c.memory.role === 'rmaintain' && c.memory.targetRoom === Memory.maintainRoom);
         const active = maintainers.filter(c => !c.ticksToLive || c.ticksToLive >= 100);
         if (active.length === 0) {
-            primarySpawn.spawnCreep([WORK, CARRY, MOVE], 'rmaintain_' + Game.time, {
+            homeSpawn.spawnCreep([WORK, CARRY, MOVE], 'rmaintain_' + Game.time, {
                 memory: { role: 'rmaintain', targetRoom: Memory.maintainRoom, working: false }
             });
+        }
+    }
+
+    // Auto-respawn settlers while Memory.settlerRoom is set.
+    if (Memory.settlerRoom && homeSpawn && !homeSpawn.spawning) {
+        const sRoom = Memory.settlerRoom;
+        const targetRoomObj = Game.rooms[sRoom];
+        // Once the room has its own spawn, settler mission is complete.
+        if (targetRoomObj && targetRoomObj.find(FIND_MY_STRUCTURES, { filter: s => s.structureType === STRUCTURE_SPAWN }).length > 0) {
+            console.log(`[main] ${sRoom} spawn built — settler ops halted automatically`);
+            delete Memory.settlerRoom;
+            delete Memory.settlerQuota;
+        } else {
+            const quota = Memory.settlerQuota || 3;
+            const settlers = Object.values(Game.creeps).filter(c => c.memory.role === 'settler' && c.memory.targetRoom === sRoom);
+            const active = settlers.filter(c => !c.ticksToLive || c.ticksToLive >= 50);
+            if (active.length < quota) {
+                const cap = homeSpawn.room.energyCapacityAvailable;
+                const body = cap >= 500
+                    ? [WORK, WORK, WORK, CARRY, CARRY, MOVE, MOVE]
+                    : [WORK, WORK, CARRY, CARRY, MOVE, MOVE];
+                homeSpawn.spawnCreep(body, 'settler_' + Game.time, {
+                    memory: { role: 'settler', targetRoom: sRoom, homeRoom: HOME_ROOM, working: false }
+                });
+            }
         }
     }
 

@@ -201,7 +201,9 @@ function controllerBoxEnergy(room) {
 function buildContext(room) {
     // Colony workforce only. An independently controlled body must not count
     // toward ctx.creeps, or a lone survivor suppresses RECOVERY_OVERRIDE.
-    const creeps = Object.values(Game.creeps).filter((c) => config.isColonyCreep(c));
+    const creeps = Object.values(Game.creeps).filter(
+        (c) => config.isColonyCreep(c) && (!c.memory.homeRoom || c.memory.homeRoom === room.name)
+    );
     const miners = creeps.filter((c) => c.memory.role === 'miner').length;
     const haulers = creeps.filter((c) => c.memory.role === 'hauler').length;
     const towers = room.find(FIND_MY_STRUCTURES, {

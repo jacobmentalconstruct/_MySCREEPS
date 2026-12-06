@@ -9,6 +9,7 @@ const KNOWN_KEYS = new Set([
     'raidTarget', 'raidQuota',
     'remoteRoom', 'remoteMiners', 'remoteHaulers',
     'maintainRoom',
+    'settlerRoom', 'settlerQuota',
     'player', 'protege',
     'helpAlly',
     '_telemetryRequest', 'telemetry',

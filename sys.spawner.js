@@ -28,7 +28,9 @@ module.exports = {
 
         // Colony workforce only, so an independently controlled body cannot
         // suppress the pioneer bootstrap fallback below.
-        const creeps = Object.values(Game.creeps).filter((c) => config.isColonyCreep(c));
+        const creeps = Object.values(Game.creeps).filter(
+            (c) => config.isColonyCreep(c) && (!c.memory.homeRoom || c.memory.homeRoom === spawn.room.name)
+        );
 
         const roleSpecs = sysEpoch.getRoles(spawn.room);
         const policy = sysEpoch.getPolicy(spawn.room);
@@ -67,7 +69,7 @@ module.exports = {
                 }
 
                 const result = spawn.spawnCreep(chosenBody, `${spawnRole}_${Game.time}`, {
-                    memory: { role: spawnRole, working: false }
+                    memory: { role: spawnRole, working: false, homeRoom: spawn.room.name }
                 });
 
                 if (result === OK) {
