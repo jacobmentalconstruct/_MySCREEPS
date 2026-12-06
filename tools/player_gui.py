@@ -50,6 +50,11 @@ TILE_PX = 10
 GRID = 50
 CANVAS_PX = TILE_PX * GRID
 
+# Fixed reference room for the "Home" jump button -- matches the default
+# room this GUI already opens with (main()'s argparse default) and the
+# room dashboard.html's own static Status section named.
+HOME_ROOM = "W23S24"
+
 # Mini-map thumbnails: it's the *whole 3x3 grid*, not each individual
 # thumbnail, that should read at roughly the same overall size as the
 # main room canvas below it (operator's explicit correction after the
@@ -359,6 +364,24 @@ class PlayerGUI:
         ttk.Checkbutton(btns, text="Ignore creeps when pathing",
                          variable=self.ignore_creeps_var).pack(fill="x")
         ttk.Button(btns, text="Dashboard", command=self._open_dashboard).pack(fill="x", pady=2)
+
+        # --- Jump to (focus the room view on a known location) -----------
+        # Loads the room each one is in, the same way typing a room name
+        # or clicking a mini-map thumbnail already does -- not a move
+        # order, just a view change. "Home" is the fixed reference room;
+        # "Player"/"Protégé" ask the engine's own Memory (via
+        # player_cli.status's target param) where each one's last trace
+        # sample placed it, since no other field tracks live position
+        # outside a trace sample.
+        jump_frame = ttk.Frame(btns)
+        jump_frame.pack(fill="x", pady=2)
+        ttk.Label(jump_frame, text="Jump to:").pack(side="left")
+        ttk.Button(jump_frame, text="Home", command=self._on_jump_home).pack(
+            side="left", fill="x", expand=True, padx=(4, 0))
+        ttk.Button(jump_frame, text="Player", command=lambda: self._on_jump_to("player")).pack(
+            side="left", fill="x", expand=True, padx=(4, 0))
+        ttk.Button(jump_frame, text="Protégé", command=lambda: self._on_jump_to("protege")).pack(
+            side="left", fill="x", expand=True, padx=(4, 0))
 
         # --- Status panel ---------------------------------------------
         status_frame = ttk.LabelFrame(main, text="Status")
@@ -675,6 +698,29 @@ class PlayerGUI:
             return
         self.room_var.set(neighbor)
         self._load_room()
+
+    def _on_jump_home(self) -> None:
+        self.room_var.set(HOME_ROOM)
+        self._load_room()
+
+    def _on_jump_to(self, target: str) -> None:
+        def fn():
+            return player_cli.status(client=self.client, target=target)
+
+        def done(result, error):
+            if error:
+                self._log(f"{target} status lookup failed: {error}")
+                return
+            pos = result.get("lastObservedPos")
+            if not pos or pos.get("room") is None:
+                self._log(f"No known position for {target} yet (no trace sample).")
+                return
+            self.room_var.set(pos["room"])
+            self._load_room()
+            self._log(f"Focused on {target}'s last known room: {pos['room']} "
+                      f"(at ({pos.get('x')},{pos.get('y')}), tick {pos.get('tick')})")
+
+        self._run_async(fn, done)
 
     def _load_room(self) -> None:
         room = self.room_var.get().strip() or self.room
