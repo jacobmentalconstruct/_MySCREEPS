@@ -349,6 +349,20 @@ not a GUI change. It deserves its own Establish → Determine pass once this
 tranche series lands, not a retrofit squeezed into the middle of it. Noted
 here so the idea is not lost; not started here.
 
+**`player_gui.py`'s `PlayerGUI` class is a known god object (~1050 lines,
+~30 methods: theming, canvas drawing, room nav, mini-map rendering, the
+Dashboard popup, the Settings popup, async work-queue polling, status
+rendering), flagged by a pre-parking audit.** Explicitly declined to fix
+it now: two pieces (`DashboardPopup`/`SettingsPopup`) are genuinely
+self-contained and low-risk to extract, but the other two
+(`RoomCanvas`/`MiniMapPanel`) are tangled with live async caching and
+click handling — real surgery on the interactive core, which is exactly
+the wrong thing to introduce fresh risk into right before the repo sits
+untouched for a while. Decomposing into `RoomCanvas`, `MiniMapPanel`,
+`DashboardPopup`, and `SettingsPopup` classes composed by a thin
+`PlayerGUI` shell is the known next step whenever this surface is
+actively worked on again.
+
 ---
 
 ## Authorization gate
