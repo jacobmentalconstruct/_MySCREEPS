@@ -235,11 +235,41 @@ is cached today — no new POST calls, no new write-budget pressure.
 > downsampled terrain read clearly at this size, do the ownership tints
 > look right.
 
-**Tranche P4 — Dashboard integration.** Blocked on the two open questions
-above. Scope (port panels into Tkinter vs. keep `dashboard.html` separate
-and add a launcher, vs. something else) is decided and written down before
-this tranche is planned in the same level of detail as P1–P3.
-*Stop conditions: G7, defined concretely once scope is set.*
+**Tranche P4 — Dashboard integration.** Both open questions are now
+answered. Mechanism (open question 1): native Tkinter only — no webview,
+no launcher to the HTML file. `dashboard.html` is reimplemented as native
+widgets and then retired; it is not kept running alongside the GUI.
+Starts as an accordion/extra panel within the main window, splittable into
+further panels or popups later as the surface grows. Scope (open
+question 2): `dashboard.html`'s 9 sections split three ways —
+
+- **Ported into the main operator panel** (colony-operational content):
+  Status (stats grid), Respawn Boost callout, Threat callout, Epoch
+  Progression, Spawn Priority, Allies, Console Commands
+  (copy-to-clipboard conveniences, volume slider excepted — see below).
+  All of this is static/reference content today (no live data wiring in
+  the current `dashboard.html`); porting is presentation only, matching
+  what already exists, not adding any new data fetch.
+- **Ported into a new settings popup** (first of its kind): a small gear
+  icon button opens a popup panel. The Audio Bank section's controls
+  (volume slider, `updateAudio`/`resetAudio`/`exportAudioBank` equivalents)
+  live here as a display/audio setting, not as colony data — this also
+  establishes the mechanism for any future app-level preference, not
+  just audio.
+- **Left out entirely, not ported anywhere:** Module Map and Roadmap.
+  Both are developer documentation about the codebase itself (which
+  module does what, what's planned next) — duplicated by this repo's own
+  `.md` plan docs, not operator/colony content, and not a "setting"
+  either. Confirmed with the operator before writing this tranche.
+
+Once this tranche lands, `dashboard.html` itself is deleted (its content
+now lives natively; keeping a second, divergent copy of the same
+reference text is the thing this tranche exists to avoid).
+*Stop conditions: G7 (revised: "every ported section's content is present
+and correct in its native-Tkinter form, reachable without opening
+`dashboard.html`"), plus: a gear-icon button exists and opens a popup
+panel; the popup panel is not torn down/rebuilt from scratch if a future
+tranche wants to add a second setting to it.*
 
 **Tranche P5 — Quick-win player capabilities.** A short, explicitly agreed
 list — proposed candidates below, final list confirmed in words before any
