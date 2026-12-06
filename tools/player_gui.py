@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import ttk
 
@@ -313,6 +314,7 @@ class PlayerGUI:
                                      highlightbackground=UI_BORDER)
             mini_canvas.grid(row=r, column=c)
             mini_canvas.bind("<Button-1>", lambda _e, lbl=label: self._on_mini_click(lbl))
+            mini_canvas.bind("<Double-Button-1>", lambda _e, lbl=label: self._on_mini_dbl(lbl))
             self.mini_canvases[label] = mini_canvas
 
         ttk.Button(canvas_frame, text="▲", width=3,
@@ -800,6 +802,14 @@ class PlayerGUI:
             return
         self.room_var.set(room)
         self._load_room()
+
+    def _on_mini_dbl(self, label: str) -> None:
+        room = screeps_entities.nearby_rooms(self.room).get(label) if label != "c" else self.room
+        if not room:
+            return
+        url = f"https://screeps.com/a/#!/room/{self.shard}/{room}"
+        webbrowser.open(url)
+        self._log(f"Opened {room} in browser ({self.shard})")
 
     def _refresh_minimap(self) -> None:
         try:
