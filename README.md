@@ -1,6 +1,10 @@
-# _ScreepsBRAIN
+# _MySCREEPS (deprecated)
 
-Autonomous Screeps bot for Shard 1 (currently W23S24). Modular architecture with append-only epoch progression, ally life-support, and a browser-side Web Audio synth.
+> **This repository is deprecated.** The machinery has been extracted and published as [jacobmentalconstruct/_ScreepsBRAIN](https://github.com/jacobmentalconstruct/_ScreepsBRAIN). This repository preserves the full development history and is kept for recovery purposes; active development continues in _ScreepsBRAIN.
+
+---
+
+Autonomous Screeps bot for Shard 1 (W23S24). Modular architecture with append-only epoch progression, ally life-support, and a browser-side Web Audio synth.
 
 ## Architecture
 
