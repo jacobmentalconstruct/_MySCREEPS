@@ -50,13 +50,16 @@ TILE_PX = 10
 GRID = 50
 CANVAS_PX = TILE_PX * GRID
 
-# Mini-map thumbnails: a downsampled 10x10 grid of samples (nearest-tile,
-# not averaged -- an overview doesn't need to be exact) drawn at 5px per
-# sample, so each thumbnail is 50x50px. Full-resolution 2500-rectangle
-# thumbnails would be both visually pointless at this size and measurably
-# slower to draw nine of.
-MINI_SAMPLE = 10
-MINI_CELL_PX = 5
+# Mini-map thumbnails: a downsampled 20x20 grid of samples (nearest-tile,
+# not averaged -- an overview doesn't need to be exact) drawn at 8px per
+# sample, so each thumbnail is 160x160px -- the full 3x3 grid now reads at
+# roughly the same overall size as the main room canvas below it, per the
+# operator's request once P4 revealed how much room the stacked layout
+# left above the canvas. Full-resolution 2500-rectangle thumbnails would
+# still be slower to draw nine of for no visible gain over this sample
+# density at this size.
+MINI_SAMPLE = 20
+MINI_CELL_PX = 8
 MINI_PX = MINI_SAMPLE * MINI_CELL_PX
 MINI_LABELS = ("nw", "n", "ne", "w", "c", "e", "sw", "s", "se")
 MINI_OWNER_COLORS = {True: "#66ff99", False: "#ff5566", None: "#5a6068"}
