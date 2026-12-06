@@ -1787,6 +1787,111 @@ section('pStatus — low ticksToLive warning (found through real use)');
 }
 
 // ===========================================================================
+section('sys.hud — panel width adapts to content, never overflows (found live)');
+// ===========================================================================
+{
+    const sysHud = require('sys.hud');
+
+    // Pure helpers -- no engine fixture needed.
+    assert('textWidth scales with character count',
+        sysHud.textWidth('abcdefghij', 0.55) > sysHud.textWidth('abc', 0.55));
+
+    assert('computeGroupWidth clamps to a minimum for short content',
+        sysHud.computeGroupWidth([{ t: 'hi', s: { font: '0.55 monospace' } }]) >= 9);
+
+    const longLine = { t: 'miner:2  hauler:4  upgrader:2  builder:1  repairer:1  helper:2', s: { font: '0.55 monospace' } };
+    const clampedWidth = sysHud.computeGroupWidth([longLine]);
+    assert('computeGroupWidth clamps to a maximum even for very long content',
+        clampedWidth <= 17, `got ${clampedWidth}`);
+
+    const fitted = sysHud.truncateToWidth(longLine.t, 0.55, clampedWidth - 0.64);
+    assert('truncateToWidth shortens a line that still exceeds the clamped width',
+        fitted.length < longLine.t.length && fitted.endsWith('…'), `got "${fitted}"`);
+
+    assert('truncateToWidth leaves a short line untouched',
+        sysHud.truncateToWidth('short', 0.55, 20) === 'short');
+
+    // Integration: run() against a room with the exact kind of content that
+    // overflowed in the live screenshot (many creep roles, a long ally
+    // list) -- recorded per drawn line is the panel width it was drawn
+    // against (rect() always precedes that section's text() calls) and the
+    // style actually passed, so this directly re-checks the original bug:
+    // every drawn line's estimated width must fit the panel it was drawn
+    // in, not just "run() doesn't throw".
+    shim.resetGame();
+    global.Memory.allies = ['ally_one', 'ally_two', 'ally_three'];
+    global.Memory.teamNet = {
+        a_very_long_teammate_name_indeed: { seen: 1000, roomsInfo: { W1N1: { rcl: 4, energy: 800, cap: 800, hostiles: 0 } } }
+    };
+    global.Memory.tnKey = 'k';
+    global.Game.time = 1000;
+
+    let lastRectWidth = 0;
+    const drawnTexts = [];
+    const visual = {
+        rect(x, y, w) { lastRectWidth = w; },
+        text(t, x, y, style) { drawnTexts.push({ t, w: lastRectWidth, style }); },
+        line() {},
+    };
+    const room = {
+        name: 'W1N1',
+        memory: { epoch: 'E1_RCL2_BOOTSTRAP' },
+        energyAvailable: 300, energyCapacityAvailable: 300,
+        visual,
+        controller: { level: 3, progress: 52033, progressTotal: 135000, ticksToDowngrade: 20000, safeMode: 0 },
+        find(type) {
+            if (type === FIND_HOSTILE_CREEPS) {
+                return [
+                    { owner: { username: 'ally_one' } },
+                    { owner: { username: 'some_raider' } },
+                ];
+            }
+            throw new Error(`unstubbed find(${type})`);
+        },
+    };
+    global.Game.creeps = {
+        m1: { memory: { role: 'miner' }, room: { name: 'W1N1' }, pos: { x: 1, y: 1 } },
+        m2: { memory: { role: 'miner' }, room: { name: 'W1N1' }, pos: { x: 2, y: 1 } },
+        h1: { memory: { role: 'hauler' }, room: { name: 'W1N1' }, pos: { x: 3, y: 1 } },
+        h2: { memory: { role: 'hauler' }, room: { name: 'W1N1' }, pos: { x: 4, y: 1 } },
+        h3: { memory: { role: 'hauler' }, room: { name: 'W1N1' }, pos: { x: 5, y: 1 } },
+        h4: { memory: { role: 'hauler' }, room: { name: 'W1N1' }, pos: { x: 6, y: 1 } },
+        u1: { memory: { role: 'upgrader' }, room: { name: 'W1N1' }, pos: { x: 7, y: 1 } },
+        u2: { memory: { role: 'upgrader' }, room: { name: 'W1N1' }, pos: { x: 8, y: 1 } },
+        b1: { memory: { role: 'builder' }, room: { name: 'W1N1' }, pos: { x: 9, y: 1 } },
+        r1: { memory: { role: 'repairer' }, room: { name: 'W1N1' }, pos: { x: 10, y: 1 } },
+        he1: { memory: { role: 'helper' }, room: { name: 'W1N1' }, pos: { x: 11, y: 1 } },
+        he2: { memory: { role: 'helper' }, room: { name: 'W1N1' }, pos: { x: 12, y: 1 } },
+    };
+
+    let threw = null;
+    try {
+        sysHud.run(room);
+    } catch (exc) {
+        threw = exc;
+    }
+    assert('sys.hud.run does not throw against a realistic, content-heavy room',
+        threw === null, threw && threw.stack);
+
+    assert('sys.hud.run actually drew something',
+        drawnTexts.length > 5, `got ${drawnTexts.length} lines`);
+
+    let worstOverflow = null;
+    for (const d of drawnTexts) {
+        const fontSize = parseFloat((d.style && d.style.font) || '0.55');
+        const estimated = sysHud.textWidth(d.t, fontSize);
+        if (estimated > d.w) { worstOverflow = d; break; }
+    }
+    assert('no drawn line\'s estimated text width exceeds the panel it was drawn in (the original overflow bug)',
+        worstOverflow === null,
+        worstOverflow && `"${worstOverflow.t}" estimated ${sysHud.textWidth(worstOverflow.t, parseFloat(worstOverflow.style.font)).toFixed(2)} vs panel width ${worstOverflow.w}`);
+
+    const panelWidths = new Set(drawnTexts.map(d => d.w));
+    assert('every section shares the same panel width (one consistent column, not a ragged stack)',
+        panelWidths.size === 1, `got widths: ${[...panelWidths]}`);
+}
+
+// ===========================================================================
 section('Summary');
 // ===========================================================================
 console.log(`\n${passed} passed, ${failed} failed.\n`);
